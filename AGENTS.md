@@ -28,7 +28,7 @@ TripSort is a free website that sorts a big photo folder (up to 16,000 photos) i
 | Blur | Laplacian variance on a grayscale 256 px thumbnail (16 tiles, mean of the 3 sharpest), own code |
 | Storage | IndexedDB via `idb` |
 | Place names (Phase 7, opt-in) | OpenStreetMap Nominatim reverse geocoding with `fetch`, max 1 request/second, cached in IndexedDB |
-| Trip story (Phase 7, opt-in) | Google Gemini `gemini-4-hydrogen` REST `generateContent` with `fetch` (retries when busy, then falls back to `gemini-3.8-flash`); the user's own key lives only in localStorage |
+| Trip story + AI summaries (Phase 7, opt-in) | Google Gemini `gemini-4-hydrogen` REST `generateContent` with `fetch` (retries when busy, then falls back to `gemini-3.8-flash`); the user's own key lives only in localStorage |
 
 ## Files
 ```
@@ -45,11 +45,11 @@ src/
   lib/search.js           text search: CLIP text embedding + top-k (Phase 7a)
   lib/best.js             Best 20 picker (Phase 7b)
   lib/places.js           GPS cells + opt-in place names (Phase 7c)
-  lib/story.js            opt-in trip story with Gemini (Phase 7d)
+  lib/story.js            opt-in Gemini trip story + summaries for scene/person/place/search (Phase 7d)
   workers/clip.worker.js
   workers/face.worker.js
   components/             FolderPicker, ProgressBar, PhotoGrid, GroupView, PeopleCards, ReviewScreen,
-                          SearchView, BestView, PlacesView
+                          SearchView, BestView, PlacesView, AiSummary
 ```
 
 ## Data (IndexedDB database "tripsort")

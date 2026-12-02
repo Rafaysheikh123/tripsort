@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react'
 import { dayLabel } from '../lib/days.js'
 import { MAX_BLUR_THRESHOLD, MIN_BLUR_THRESHOLD } from '../lib/qualityPass.js'
+import { GroupSummary } from './AiSummary.jsx'
 import BestView from './BestView.jsx'
 import BudgetedGroupList from './GroupList.jsx'
 import PeopleCards from './PeopleCards.jsx'
@@ -244,6 +245,14 @@ export default function PhotoGrid({
   onStartOver,
 }) {
   const [activeTab, setActiveTab] = useState('day')
+  // People with photos, in the shape the AI summary picker uses.
+  const personGroups = useMemo(
+    () =>
+      (peopleData?.cards || [])
+        .filter((card) => card.photos.length > 0)
+        .map((card) => ({ key: String(card.person.personId), title: card.person.name, photos: card.photos })),
+    [peopleData],
+  )
   const badge = deviceLabel(clipDevice)
   const isCpuClip = clipDevice === 'wasm'
   const isCpuFace = faceBackend === 'cpu' || faceBackend === 'wasm'
@@ -500,11 +509,19 @@ export default function PhotoGrid({
 
           {activeTab === 'scene' && (
             sceneGroups ? (
-              <BudgetedGroupList
-                groups={sceneGroups}
-                getKey={(g) => g.key}
-                getTitle={(g) => g.title}
-              />
+              <>
+                <GroupSummary
+                  groups={sceneGroups.filter((g) => g.key !== 'Other')}
+                  kind="scene"
+                  noun="a scene"
+                  placeNames={placeNames}
+                />
+                <BudgetedGroupList
+                  groups={sceneGroups}
+                  getKey={(g) => g.key}
+                  getTitle={(g) => g.title}
+                />
+              </>
             ) : (
               <p className="empty-state">Tagging scenes with CLIP… groups will appear here shortly.</p>
             )
@@ -512,16 +529,24 @@ export default function PhotoGrid({
 
           {activeTab === 'person' && (
             peopleData ? (
-              <PeopleCards
-                peopleData={peopleData}
-                faceEps={faceEps}
-                facesEdited={facesEdited}
-                onFaceEpsChange={onFaceEpsChange}
-                onRegroupFaces={onRegroupFaces}
-                onRenamePerson={onRenamePerson}
-                onMergePeople={onMergePeople}
-                onNotThisPerson={onNotThisPerson}
-              />
+              <>
+                <GroupSummary
+                  groups={personGroups}
+                  kind="person"
+                  noun="a person"
+                  placeNames={placeNames}
+                />
+                <PeopleCards
+                  peopleData={peopleData}
+                  faceEps={faceEps}
+                  facesEdited={facesEdited}
+                  onFaceEpsChange={onFaceEpsChange}
+                  onRegroupFaces={onRegroupFaces}
+                  onRenamePerson={onRenamePerson}
+                  onMergePeople={onMergePeople}
+                  onNotThisPerson={onNotThisPerson}
+                />
+              </>
             ) : (
               <p className="empty-state">Detecting faces and grouping people… results will appear shortly.</p>
             )
@@ -552,6 +577,7 @@ export default function PhotoGrid({
             <SearchView
               photos={scannedPhotos}
               dirHandle={dirHandle}
+              placeNames={placeNames}
               ready={Boolean(sceneGroups && blurryPhotos)}
             />
           )}

@@ -1,4 +1,5 @@
-// Trip story (Phase 7d): opt-in call to Google Gemini with the Best 20 thumbnails.
+// AI summaries (Phase 7d): opt-in call to Google Gemini with up to 20 thumbnails, used on the
+// Best 20, By Scene, By Person, By Place and Search tabs.
 import { getThumb } from './db.js'
 
 export const GEMINI_MODEL = 'gemini-4-hydrogen'
@@ -11,10 +12,30 @@ const RETRY_WAIT_MS = 3000
 // The user's own key lives only in this browser's localStorage, never in the code or the repo.
 const KEY_STORAGE = 'tripsort.geminiApiKey'
 
-const PROMPT = `These are the best photos from one trip, in time order. Each photo comes after a line
-with its day, scene and place. Write a warm, friendly summary of the trip in simple English, about
-150 words, in one paragraph. Mention real things you can see in the photos. Do not invent names of
-people or places that are not given.`
+// Gemini gets at most this many thumbnails per summary, which keeps free-tier requests small.
+export const STORY_PHOTO_LIMIT = 20
+
+const SHARED_RULES = `Each photo comes after a line with its day, scene and place. Write in simple
+English, in one warm, friendly paragraph. Mention real things you can see in the photos. Do not
+invent names of people or places that are not given, and do not guess who anyone is.`
+
+// The opening line tells Gemini what this set of photos is.
+export function storyPrompt(kind, label) {
+  const openings = {
+    best: 'These are the best photos from one trip, in time order. Summarise the whole trip in about 150 words.',
+    scene: `These photos from one trip were sorted into the scene "${label}", in time order. Describe what happened in these moments in about 100 words.`,
+    person: `These photos from one trip all show the same person, whom the user named "${label}", in time order. Describe what ${label} did on the trip in about 100 words.`,
+    place: `These photos from one trip were taken in or near ${label}, in time order. Describe the visit to this place in about 100 words.`,
+    search: `These photos matched the search "${label}" in the user's trip photos. Describe what they show in about 100 words.`,
+  }
+  return `${openings[kind] || openings.best}\n${SHARED_RULES}`
+}
+
+// Up to `limit` photos spread evenly through a time-sorted list, so a long group is fairly covered.
+export function pickStoryPhotos(photos, limit = STORY_PHOTO_LIMIT) {
+  if (photos.length <= limit) return photos
+  return Array.from({ length: limit }, (_, i) => photos[Math.floor((i * photos.length) / limit)])
+}
 
 export function getSavedGeminiKey() {
   try {
@@ -75,8 +96,8 @@ async function askModel(model, contents, apiKey, signal) {
 
 // describe(photo) gives the text line for one photo, e.g. "Day 2 · 14 Nov 2026, scene: Beach".
 // Sends the 256 px thumbnails only: never the original photos and never GPS coordinates.
-export async function writeTripStory(photos, describe, apiKey, { signal } = {}) {
-  const parts = [{ text: PROMPT }]
+export async function writeStory(photos, describe, apiKey, { prompt = storyPrompt('best'), signal } = {}) {
+  const parts = [{ text: prompt }]
   for (const [index, photo] of photos.entries()) {
     parts.push({ text: `Photo ${index + 1}: ${describe(photo)}` })
     const thumb = await getThumb(photo.path)

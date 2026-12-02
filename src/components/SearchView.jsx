@@ -2,9 +2,10 @@
 import { useMemo, useState } from 'react'
 import { ensureReadWritePermission, sanitizeFolderName, writeOutput } from '../lib/fs.js'
 import { EXAMPLE_QUERIES, SEARCH_MIN_SCORE, searchPhotos } from '../lib/search.js'
+import AiSummary from './AiSummary.jsx'
 import useThumbUrls from './useThumbUrls.js'
 
-export default function SearchView({ photos, dirHandle, ready }) {
+export default function SearchView({ photos, dirHandle, placeNames, ready }) {
   const [query, setQuery] = useState('')
   const [searchedFor, setSearchedFor] = useState('')
   const [results, setResults] = useState(null)
@@ -115,6 +116,17 @@ export default function SearchView({ photos, dirHandle, ready }) {
               </button>
             )}
           </div>
+          {results.length > 0 && (
+            <AiSummary
+              key={searchedFor}
+              photos={shownPhotos}
+              kind="search"
+              label={searchedFor}
+              title={`AI summary · “${searchedFor}”`}
+              buttonText="Summarise these results"
+              placeNames={placeNames}
+            />
+          )}
           <div className="thumb-grid">
             {results.map(({ photo, score }) => (
               <figure key={photo.path} className="thumb-card has-badge" title={photo.path}>

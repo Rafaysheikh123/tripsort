@@ -1,6 +1,7 @@
 // By Place tab (Phase 7c): photos grouped by GPS area; names are looked up only on request.
 import { useEffect, useRef, useState } from 'react'
 import { UNKNOWN_PLACE, cellsWithoutNames, lookUpPlaceNames } from '../lib/places.js'
+import { GroupSummary } from './AiSummary.jsx'
 import BudgetedGroupList from './GroupList.jsx'
 
 export default function PlacesView({ placeGroups, placeNames, onPlaceNames }) {
@@ -68,6 +69,8 @@ export default function PlacesView({ placeGroups, placeNames, onPlaceNames }) {
       </div>
 
       {message && <p className="warning">{message}</p>}
+
+      <GroupSummary groups={gpsGroups} kind="place" noun="a place" placeNames={placeNames} />
 
       <BudgetedGroupList
         key={Object.keys(placeNames).length}

@@ -9,7 +9,7 @@ Live site: https://tripsort-six.vercel.app
 - **Search** — type what you remember ("sunset at the beach"). CLIP turns the words into an embedding and TripSort shows the 60 photos with the highest cosine similarity (score 0.20 or more). **Save as folder** copies them to `TripSort Sorted/Search - <words>/`.
 - **Best 20** — the sharpest photos, spread across days and scenes, skipping any photo that looks almost the same as one already picked (CLIP cosine 0.85 or more).
 - **By Place** — photos with GPS are grouped into areas of about 1 km. Place names appear only after you click **Look up place names**, which sends just the rounded map coordinates (never photos) to OpenStreetMap Nominatim, one request per second. Names are cached in the browser. Place names © OpenStreetMap contributors.
-- **Trip story** — on the Best 20 tab, paste your own Gemini API key once (it stays in this browser's localStorage). After you confirm, the 20 small thumbnails plus each photo's day, scene and place name are sent to Google Gemini, which writes a short story with a **Copy** button.
+- **AI summaries (Gemini)** — paste your own Gemini API key once (it stays in this browser's localStorage). Then **Trip story** on the Best 20 tab, and **Summarise** on the By Scene, By Person, By Place and Search tabs (pick a scene, person or place from the list), ask Google Gemini for a short summary with a **Copy** button. After you confirm, at most 20 small thumbnails (spread across the group) plus each photo's day, scene and place name are sent — never full photos or GPS. If Gemini is busy, TripSort retries and then uses `gemini-3.8-flash`.
 
 Everything else, including all the AI for scenes, faces, duplicates and blur, runs on your laptop.
 
