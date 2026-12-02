@@ -1,12 +1,10 @@
 // Blur scoring and exact/near-duplicate detection (Phase 3).
 import { getAllEmbeddings, getAllPhotos, getMeta, getThumb, putPhotos, setMeta } from './db.js'
 import { getFileByPath } from './fs.js'
-import { cosine } from './similarity.js'
+import { placement } from './placement.js'
 
 export const DEFAULT_BLUR_THRESHOLD = 40
 const BATCH_SIZE = 32
-const NEAR_DUP_WINDOW_MS = 120_000
-const NEAR_DUP_COSINE = 0.95
 const EXACT_HASH_BYTES = 65_536
 
 let blurWorker = null
@@ -37,11 +35,11 @@ function getBlurWorker() {
   return blurWorker
 }
 
-function callBlurWorker(type, payload) {
+function callBlurWorker(type, payload, transfer = []) {
   const id = nextId++
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject })
-    getBlurWorker().postMessage({ id, type, payload })
+    getBlurWorker().postMessage({ id, type, payload }, transfer)
   })
 }
 
@@ -90,10 +88,16 @@ function logSharpnessPercentiles(photos) {
   )
 }
 
+export function computeIsBlurry(photo, threshold) {
+  if (photo.blurOverride === 'keep') return false
+  if (photo.blurOverride === 'blurry') return true
+  return (photo.sharpness ?? 0) < threshold
+}
+
 export function applyBlurThreshold(photos, threshold) {
   for (const photo of photos) {
     if (photo.status !== 'scanned') continue
-    photo.isBlurry = (photo.sharpness ?? 0) < threshold
+    photo.isBlurry = computeIsBlurry(photo, threshold)
   }
   return photos
 }
@@ -115,17 +119,14 @@ export function buildDupGroups(photos) {
     .map(([dupGroup, groupPhotos]) => ({
       dupGroup,
       photos: [...groupPhotos].sort(
-        (a, b) =>
-          Number(Boolean(b.isBestInDup)) - Number(Boolean(a.isBestInDup)) ||
-          (b.sharpness ?? 0) - (a.sharpness ?? 0) ||
-          a.path.localeCompare(b.path),
+        (a, b) => a.takenAt - b.takenAt || a.path.localeCompare(b.path),
       ),
     }))
 }
 
 export function buildBlurryPhotos(photos) {
   return photos
-    .filter((p) => p.status === 'scanned' && p.isBlurry)
+    .filter((p) => p.status === 'scanned' && placement(p) === 'blurry')
     .sort((a, b) => (a.sharpness ?? 0) - (b.sharpness ?? 0) || a.path.localeCompare(b.path))
 }
 
@@ -184,7 +185,7 @@ export async function runQualityPass(dirHandle, { onProgress, signal } = {}) {
           const photo = byPath.get(path)
           if (!photo) continue
           photo.sharpness = sharpness
-          photo.isBlurry = sharpness < threshold
+          photo.isBlurry = computeIsBlurry(photo, threshold)
           updated.push(photo)
         }
         await putPhotos(updated)
@@ -262,23 +263,36 @@ export async function runQualityPass(dirHandle, { onProgress, signal } = {}) {
 
   if (signal?.aborted) return null
 
-  // 2b. Near-duplicates: within 120 seconds and CLIP cosine >= 0.95.
+  // 2b. Near-duplicates inside the blur worker (max 30 neighbors, 120 s, EXIF dates only).
   const embeddingEntries = await getAllEmbeddings()
   if (signal?.aborted) return null
   const embeddings = new Map(embeddingEntries)
 
-  for (let i = 0; i < sorted.length; i++) {
-    const embA = embeddings.get(sorted[i].path)
-    if (!embA) continue
-    const tA = sorted[i].takenAt
+  const transfer = []
+  const workerItems = sorted.map((photo) => {
+    const emb = photo.dateSource === 'exif' ? embeddings.get(photo.path) || null : null
+    if (emb instanceof Float32Array) {
+      transfer.push(emb.buffer)
+    }
+    return {
+      path: photo.path,
+      takenAt: photo.takenAt,
+      dateSource: photo.dateSource,
+      embedding: emb,
+    }
+  })
 
-    for (let j = i + 1; j < sorted.length; j++) {
-      if (sorted[j].takenAt - tA > NEAR_DUP_WINDOW_MS) break
-      const embB = embeddings.get(sorted[j].path)
-      if (!embB) continue
-      if (cosine(embA, embB) >= NEAR_DUP_COSINE) {
-        uf.union(i, j)
-      }
+  const { pairs, pairsCompared } = await callBlurWorker('findNearDups', workerItems, transfer)
+  console.log(
+    `Near-duplicate pairs compared: ${pairsCompared.toLocaleString()} (matched: ${pairs.length})`,
+  )
+  if (signal?.aborted) return null
+
+  for (const [pathA, pathB] of pairs) {
+    const idxA = indexByPath.get(pathA)
+    const idxB = indexByPath.get(pathB)
+    if (idxA !== undefined && idxB !== undefined) {
+      uf.union(idxA, idxB)
     }
   }
 

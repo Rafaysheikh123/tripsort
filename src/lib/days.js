@@ -1,4 +1,5 @@
 // Group scanned photos by local calendar date and format day labels.
+import { placement } from './placement.js'
 
 const DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
@@ -53,4 +54,31 @@ export function groupPhotosByDay(photos) {
   }
 
   return { groups, updatedPhotos: sorted }
+}
+
+export function buildDayGroups(photos) {
+  const normal = photos
+    .filter((p) => p.status === 'scanned' && placement(p) === 'normal')
+    .sort((a, b) => a.takenAt - b.takenAt || a.path.localeCompare(b.path))
+
+  const groups = []
+  let currentKey = null
+  let currentGroup = null
+
+  for (const photo of normal) {
+    const key = localDateKey(photo.takenAt)
+    if (key !== currentKey) {
+      currentKey = key
+      currentGroup = {
+        day: photo.day ?? groups.length + 1,
+        date: localMidnight(photo.takenAt),
+        dateKey: key,
+        photos: [],
+      }
+      groups.push(currentGroup)
+    }
+    currentGroup.photos.push(photo)
+  }
+
+  return groups
 }

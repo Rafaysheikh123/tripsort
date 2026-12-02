@@ -47,7 +47,7 @@ src/
 
 ## Data (IndexedDB database "tripsort")
 - `photos` store, key = relative path:
-  `{ path, name, size, lastModified, takenAt, gps, day, scene, sceneScore, sharpness, isBlurry, dupGroup, isBestInDup, faceIds, status }`
+  `{ path, name, size, lastModified, takenAt, gps, day, scene, sceneScore, sharpness, isBlurry, blurOverride, dupGroup, isBestInDup, faceIds, status }`
 - `thumbs` store, key = path: 256 px JPEG Blob (quality 0.75)
 - `embeddings` store, key = path: CLIP `Float32Array(512)`, L2-normalised
 - `faces` store, key = faceId: `{ faceId, path, box, embedding, personId }`

@@ -39,6 +39,7 @@ function makePhotoRecord(entry, overrides) {
     sceneScore: null,
     sharpness: null,
     isBlurry: null,
+    blurOverride: null,
     dupGroup: null,
     isBestInDup: null,
     faceIds: null,

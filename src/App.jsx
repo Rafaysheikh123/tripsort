@@ -4,6 +4,7 @@ import './App.css'
 import FolderPicker from './components/FolderPicker.jsx'
 import PhotoGrid from './components/PhotoGrid.jsx'
 import ProgressBar from './components/ProgressBar.jsx'
+import { buildDayGroups } from './lib/days.js'
 import { clearAll, putPhotos, setMeta } from './lib/db.js'
 import {
   DEFAULT_BLUR_THRESHOLD,
@@ -13,7 +14,7 @@ import {
   runQualityPass,
 } from './lib/qualityPass.js'
 import { scanFolder } from './lib/scan.js'
-import { runScenePass } from './lib/scenePass.js'
+import { buildSceneGroups, runScenePass } from './lib/scenePass.js'
 
 // TripSort needs the File System Access API, which only Chrome and Edge have.
 const isSupported = typeof window.showDirectoryPicker === 'function'
@@ -47,6 +48,16 @@ export default function App() {
   const taskPromiseRef = useRef(null)
   const generationRef = useRef(0)
   const thresholdTimerRef = useRef(null)
+  const hasScenesRef = useRef(false)
+
+  function syncDerivedViews(photos) {
+    setScanResult((prev) => (prev ? { ...prev, groups: buildDayGroups(photos) } : prev))
+    if (hasScenesRef.current) {
+      setSceneGroups(buildSceneGroups(photos))
+    }
+    setDupGroups(buildDupGroups(photos))
+    setBlurryPhotos(buildBlurryPhotos(photos))
+  }
 
   async function handleFolderPicked(dirHandle) {
     const generation = ++generationRef.current
@@ -55,6 +66,7 @@ export default function App() {
     const controller = new AbortController()
     abortRef.current = controller
 
+    hasScenesRef.current = false
     setError(null)
     setSceneError(null)
     setFolderName(dirHandle.name)
@@ -96,6 +108,7 @@ export default function App() {
             if (!sceneResult || controller.signal.aborted || generation !== generationRef.current) {
               return
             }
+            hasScenesRef.current = true
             setSceneGroups(sceneResult.sceneGroups)
             setSceneProgress(null)
           } catch (err) {
@@ -116,8 +129,7 @@ export default function App() {
             }
             setBlurThreshold(qualityResult.blurThreshold)
             setScannedPhotos(qualityResult.scannedPhotos)
-            setDupGroups(qualityResult.dupGroups)
-            setBlurryPhotos(qualityResult.blurryPhotos)
+            syncDerivedViews(qualityResult.scannedPhotos)
             setQualityProgress(null)
           } catch (err) {
             if (controller.signal.aborted || generation !== generationRef.current) return
@@ -140,9 +152,12 @@ export default function App() {
 
   function handleBlurThresholdChange(nextThreshold) {
     setBlurThreshold(nextThreshold)
-    const updated = applyBlurThreshold([...scannedPhotos], nextThreshold)
+    const updated = applyBlurThreshold(
+      scannedPhotos.map((p) => ({ ...p })),
+      nextThreshold,
+    )
     setScannedPhotos(updated)
-    setBlurryPhotos(buildBlurryPhotos(updated))
+    syncDerivedViews(updated)
 
     clearTimeout(thresholdTimerRef.current)
     thresholdTimerRef.current = setTimeout(() => {
@@ -152,31 +167,43 @@ export default function App() {
   }
 
   async function handleToggleDupKeep(photoPath) {
-    let target = null
+    const target = scannedPhotos.find((p) => p.path === photoPath)
+    if (!target || target.dupGroup == null) return
+    const groupId = target.dupGroup
+
+    const changed = []
     const updated = scannedPhotos.map((p) => {
-      if (p.path !== photoPath) return p
-      target = { ...p, isBestInDup: !p.isBestInDup }
-      return target
+      if (p.dupGroup !== groupId) return p
+      const nextBest = p.path === photoPath
+      if (p.isBestInDup === nextBest) return p
+      const next = { ...p, isBestInDup: nextBest }
+      changed.push(next)
+      return next
     })
-    if (!target) return
+    if (!changed.length) return
+
     setScannedPhotos(updated)
-    setDupGroups(buildDupGroups(updated))
-    await putPhotos([target])
+    syncDerivedViews(updated)
+    await putPhotos(changed)
   }
 
   async function handleToggleBlurryKeep(photoPath) {
-    let target = null
+    let changed = null
     const updated = scannedPhotos.map((p) => {
       if (p.path !== photoPath) return p
-      target = { ...p, isBlurry: !p.isBlurry }
-      return target
+      const nextIsBlurry = !p.isBlurry
+      changed = {
+        ...p,
+        isBlurry: nextIsBlurry,
+        blurOverride: nextIsBlurry ? 'blurry' : 'keep',
+      }
+      return changed
     })
-    if (!target) return
+    if (!changed) return
+
     setScannedPhotos(updated)
-    setBlurryPhotos((prev) =>
-      prev ? prev.map((p) => (p.path === photoPath ? target : p)) : buildBlurryPhotos(updated),
-    )
-    await putPhotos([target])
+    syncDerivedViews(updated)
+    await putPhotos([changed])
   }
 
   async function handleStartOver() {
@@ -186,6 +213,7 @@ export default function App() {
     abortRef.current = null
     const pendingTask = taskPromiseRef.current
     taskPromiseRef.current = null
+    hasScenesRef.current = false
 
     setScreen('picker')
     setScanResult(null)

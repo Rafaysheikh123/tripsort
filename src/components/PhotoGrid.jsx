@@ -151,13 +151,12 @@ function BlurryView({ blurryPhotos, blurThreshold, onThresholdChange, onToggleKe
           onChange={(e) => onThresholdChange(Number(e.target.value))}
         />
         <span className="day-count">
-          {blurryPhotos.filter((p) => p.isBlurry).length.toLocaleString()} flagged · click a photo
-          to toggle keep
+          {blurryPhotos.length.toLocaleString()} blurry · click a photo to keep it
         </span>
       </div>
 
       {blurryPhotos.length === 0 ? (
-        <p className="empty-state">No photos below sharpness {blurThreshold}.</p>
+        <p className="empty-state">No blurry photos below sharpness {blurThreshold}.</p>
       ) : (
         <>
           <div className="thumb-grid">
@@ -165,8 +164,8 @@ function BlurryView({ blurryPhotos, blurThreshold, onThresholdChange, onToggleKe
               <button
                 key={photo.path}
                 type="button"
-                className={photo.isBlurry ? 'thumb-btn is-flagged' : 'thumb-btn is-kept'}
-                title={photo.path}
+                className="thumb-btn is-flagged"
+                title={`${photo.path} — click to keep`}
                 onClick={() => onToggleKeep(photo.path)}
               >
                 {urls[photo.path] ? (
@@ -174,8 +173,8 @@ function BlurryView({ blurryPhotos, blurThreshold, onThresholdChange, onToggleKe
                 ) : (
                   <div className="thumb-placeholder" aria-hidden="true" />
                 )}
-                <span className={photo.isBlurry ? 'thumb-badge flagged' : 'thumb-badge kept'}>
-                  {photo.isBlurry ? `Blurry · ${Math.round(photo.sharpness ?? 0)}` : `✓ Keep · ${Math.round(photo.sharpness ?? 0)}`}
+                <span className="thumb-badge flagged">
+                  Sharpness {Math.round(photo.sharpness ?? 0)}
                 </span>
               </button>
             ))}
@@ -226,10 +225,14 @@ export default function PhotoGrid({
       ? Math.min(100, Math.round((qualityProgress.done / qualityProgress.total) * 100))
       : 0
 
+  const normalCount = groups.reduce((sum, g) => sum + g.photos.length, 0)
+  const sceneCount = sceneGroups
+    ? sceneGroups.reduce((sum, g) => sum + g.photos.length, 0)
+    : null
   const dupCount = dupGroups
     ? dupGroups.reduce((sum, g) => sum + g.photos.filter((p) => !p.isBestInDup).length, 0)
     : null
-  const blurryCount = blurryPhotos ? blurryPhotos.filter((p) => p.isBlurry).length : null
+  const blurryCount = blurryPhotos ? blurryPhotos.length : null
 
   return (
     <section className="results-screen">
@@ -240,9 +243,10 @@ export default function PhotoGrid({
             {badge && <span className="device-badge">{badge}</span>}
           </div>
           <p className="results-summary">
-            {counts.photos.toLocaleString()} photos across {groups.length}{' '}
-            {groups.length === 1 ? 'day' : 'days'} · {counts.heic.toLocaleString()} HEIC skipped ·{' '}
-            {counts.videos.toLocaleString()} videos skipped · {counts.errors.toLocaleString()} errors
+            {normalCount.toLocaleString()} sorted ({counts.photos.toLocaleString()} scanned) across{' '}
+            {groups.length} {groups.length === 1 ? 'day' : 'days'} · {counts.heic.toLocaleString()}{' '}
+            HEIC skipped · {counts.videos.toLocaleString()} videos skipped ·{' '}
+            {counts.errors.toLocaleString()} errors
           </p>
         </div>
         <button type="button" className="secondary-btn" onClick={onStartOver}>
@@ -320,7 +324,7 @@ export default function PhotoGrid({
               className={activeTab === 'day' ? 'tab-btn active' : 'tab-btn'}
               onClick={() => setActiveTab('day')}
             >
-              By Day
+              By Day ({normalCount.toLocaleString()})
             </button>
             <button
               type="button"
@@ -329,7 +333,7 @@ export default function PhotoGrid({
               className={activeTab === 'scene' ? 'tab-btn active' : 'tab-btn'}
               onClick={() => setActiveTab('scene')}
             >
-              By Scene
+              {sceneCount === null ? 'By Scene' : `By Scene (${sceneCount.toLocaleString()})`}
             </button>
             <button
               type="button"

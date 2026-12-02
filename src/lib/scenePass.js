@@ -9,6 +9,7 @@ import {
   setMeta,
 } from './db.js'
 import { SCENES, classify } from './scenes.js'
+import { placement } from './placement.js'
 
 const BATCH_SIZE = 32
 
@@ -81,7 +82,7 @@ function formatProgressText(done, total, elapsedMs) {
 export function buildSceneGroups(photos) {
   const byScene = new Map()
   for (const photo of photos) {
-    if (photo.status !== 'scanned') continue
+    if (photo.status !== 'scanned' || placement(photo) !== 'normal') continue
     const label = photo.scene || 'Other'
     let list = byScene.get(label)
     if (!list) {
