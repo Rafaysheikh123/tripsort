@@ -223,6 +223,7 @@ export default function PhotoGrid({
   onNotThisPerson,
   onToggleDupKeep,
   onToggleBlurryKeep,
+  onOpenReview,
   onStartOver,
 }) {
   const [activeTab, setActiveTab] = useState('day')
@@ -266,9 +267,14 @@ export default function PhotoGrid({
             {counts.errors.toLocaleString()} errors
           </p>
         </div>
-        <button type="button" className="secondary-btn" onClick={onStartOver}>
-          Start over
-        </button>
+        <div className="review-actions-top">
+          <button type="button" onClick={onOpenReview}>
+            Review &amp; Create folders
+          </button>
+          <button type="button" className="secondary-btn" onClick={onStartOver}>
+            Start over
+          </button>
+        </div>
       </div>
 
       {modelProgress?.visible && (

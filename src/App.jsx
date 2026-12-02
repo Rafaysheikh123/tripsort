@@ -4,6 +4,7 @@ import './App.css'
 import FolderPicker from './components/FolderPicker.jsx'
 import PhotoGrid from './components/PhotoGrid.jsx'
 import ProgressBar from './components/ProgressBar.jsx'
+import ReviewScreen from './components/ReviewScreen.jsx'
 import { DEFAULT_FACE_EPS } from './lib/cluster.js'
 import { buildDayGroups } from './lib/days.js'
 import {
@@ -42,6 +43,7 @@ const INITIAL_PROGRESS = {
 
 export default function App() {
   const [screen, setScreen] = useState('picker')
+  const [dirHandle, setDirHandle] = useState(null)
   const [folderName, setFolderName] = useState('')
   const [progress, setProgress] = useState(INITIAL_PROGRESS)
   const [scanResult, setScanResult] = useState(null)
@@ -101,6 +103,7 @@ export default function App() {
         savedFaces,
         savedPeople,
         savedFolderName,
+        savedDirHandle,
         savedPhase,
         savedBlurThreshold,
         savedFaceEps,
@@ -110,6 +113,7 @@ export default function App() {
         getAllFaces(),
         getAllPeople(),
         getMeta('folderName'),
+        getMeta('dirHandle'),
         getMeta('phaseDone'),
         getMeta('blurThreshold'),
         getMeta('faceEps'),
@@ -129,6 +133,7 @@ export default function App() {
       hasQualityRef.current = savedPhase >= 3
       hasFacesRef.current = savedPhase >= 4
 
+      setDirHandle(savedDirHandle || null)
       setFolderName(savedFolderName || 'Restored folder')
       setScannedPhotos(scanned)
       setScanResult({
@@ -161,7 +166,7 @@ export default function App() {
     }
   }, [])
 
-  async function handleFolderPicked(dirHandle) {
+  async function handleFolderPicked(pickedHandle) {
     const generation = ++generationRef.current
     abortRef.current?.abort()
     const prevTask = taskPromiseRef.current
@@ -173,7 +178,8 @@ export default function App() {
     hasFacesRef.current = false
     setError(null)
     setSceneError(null)
-    setFolderName(dirHandle.name)
+    setDirHandle(pickedHandle)
+    setFolderName(pickedHandle.name)
     setProgress(INITIAL_PROGRESS)
     setScanResult(null)
     setSceneGroups(null)
@@ -199,7 +205,7 @@ export default function App() {
         if (prevTask) await prevTask.catch(() => {})
         if (controller.signal.aborted || generation !== generationRef.current) return
 
-        const result = await scanFolder(dirHandle, {
+        const result = await scanFolder(pickedHandle, {
           onProgress: setProgress,
           signal: controller.signal,
         })
@@ -232,7 +238,7 @@ export default function App() {
 
           let latestScanned = []
           try {
-            const qualityResult = await runQualityPass(dirHandle, {
+            const qualityResult = await runQualityPass(pickedHandle, {
               onProgress: setQualityProgress,
               signal: controller.signal,
             })
@@ -253,7 +259,7 @@ export default function App() {
           }
 
           try {
-            const faceResult = await runFacePass(dirHandle, {
+            const faceResult = await runFacePass(pickedHandle, {
               onProgress: setFaceProgress,
               onBackend: setFaceBackend,
               signal: controller.signal,
@@ -489,6 +495,7 @@ export default function App() {
     hasFacesRef.current = false
 
     setScreen('picker')
+    setDirHandle(null)
     setScanResult(null)
     setSceneGroups(null)
     setSceneProgress(null)
@@ -517,7 +524,7 @@ export default function App() {
   }
 
   return (
-    <main className={screen === 'grid' ? 'app app-wide' : 'app'}>
+    <main className={screen === 'grid' || screen === 'review' ? 'app app-wide' : 'app'}>
       {screen === 'picker' && (
         <FolderPicker
           isSupported={isSupported}
@@ -560,6 +567,28 @@ export default function App() {
           onNotThisPerson={handleNotThisPerson}
           onToggleDupKeep={handleToggleDupKeep}
           onToggleBlurryKeep={handleToggleBlurryKeep}
+          onOpenReview={() => setScreen('review')}
+          onStartOver={handleStartOver}
+        />
+      )}
+      {screen === 'review' && scanResult && (
+        <ReviewScreen
+          folderName={scanResult.folderName}
+          dirHandle={dirHandle}
+          dayGroups={scanResult.groups}
+          sceneGroups={sceneGroups}
+          peopleData={peopleData}
+          dupGroups={dupGroups}
+          blurryPhotos={blurryPhotos}
+          counts={scanResult.counts}
+          blurThreshold={blurThreshold}
+          faceEps={faceEps}
+          clipDevice={clipDevice}
+          faceBackend={faceBackend}
+          faces={faces}
+          people={people}
+          scannedPhotos={scannedPhotos}
+          onBack={() => setScreen('grid')}
           onStartOver={handleStartOver}
         />
       )}
