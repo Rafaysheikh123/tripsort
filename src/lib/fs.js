@@ -49,3 +49,13 @@ export async function listFiles(dirHandle) {
   await walk(dirHandle, '')
   return results
 }
+
+export async function getFileByPath(dirHandle, path) {
+  const parts = path.split('/')
+  let current = dirHandle
+  for (let i = 0; i < parts.length - 1; i++) {
+    current = await current.getDirectoryHandle(parts[i])
+  }
+  const fileHandle = await current.getFileHandle(parts[parts.length - 1])
+  return fileHandle.getFile()
+}

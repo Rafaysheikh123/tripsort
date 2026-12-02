@@ -1,7 +1,11 @@
-// Grid of photo thumbnails with By Day and By Scene tabs.
-import { useState } from 'react'
+// Grid of photo thumbnails with By Day, By Scene, Duplicates, and Blurry tabs.
+import { useEffect, useRef, useState } from 'react'
 import { dayLabel } from '../lib/days.js'
+import { getThumb } from '../lib/db.js'
 import GroupView from './GroupView.jsx'
+
+const BLURRY_PAGE_SIZE = 60
+const DUP_GROUP_PAGE_SIZE = 20
 
 function deviceLabel(device) {
   if (device === 'webgpu') return 'Running on GPU (WebGPU)'
@@ -9,15 +13,206 @@ function deviceLabel(device) {
   return null
 }
 
+function useThumbUrls(photos) {
+  const [urls, setUrls] = useState({})
+  const urlsRef = useRef(new Map())
+
+  useEffect(() => {
+    const map = urlsRef.current
+    return () => {
+      for (const url of map.values()) {
+        URL.revokeObjectURL(url)
+      }
+      map.clear()
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const missing = photos.filter((photo) => !urlsRef.current.has(photo.path))
+    if (missing.length === 0) return
+
+    async function load() {
+      const batch = []
+      for (const photo of missing) {
+        if (cancelled) break
+        const blob = await getThumb(photo.path)
+        if (cancelled) break
+        if (blob && !urlsRef.current.has(photo.path)) {
+          const url = URL.createObjectURL(blob)
+          urlsRef.current.set(photo.path, url)
+          batch.push([photo.path, url])
+        }
+        if (batch.length >= 15) {
+          const toCommit = batch.splice(0, batch.length)
+          setUrls((prev) => {
+            const next = { ...prev }
+            for (const [path, url] of toCommit) next[path] = url
+            return next
+          })
+        }
+      }
+      if (!cancelled && batch.length > 0) {
+        setUrls((prev) => {
+          const next = { ...prev }
+          for (const [path, url] of batch) next[path] = url
+          return next
+        })
+      }
+    }
+
+    load()
+    return () => {
+      cancelled = true
+    }
+  }, [photos])
+
+  return urls
+}
+
+function DuplicatesView({ dupGroups, onToggleKeep }) {
+  const [visibleGroups, setVisibleGroups] = useState(DUP_GROUP_PAGE_SIZE)
+  const shownGroups = dupGroups.slice(0, visibleGroups)
+  const shownPhotos = shownGroups.flatMap((g) => g.photos)
+  const urls = useThumbUrls(shownPhotos)
+
+  if (dupGroups.length === 0) {
+    return <p className="empty-state">No exact or near-duplicate photos found.</p>
+  }
+
+  const remaining = dupGroups.length - shownGroups.length
+
+  return (
+    <div className="dup-list">
+      {shownGroups.map((group) => (
+        <section key={group.dupGroup} className="dup-row">
+          <div className="dup-row-head">
+            <span>Duplicate group #{group.dupGroup}</span>
+            <span className="day-count">
+              {group.photos.length} photos · click a photo to toggle keep
+            </span>
+          </div>
+          <div className="dup-row-photos">
+            {group.photos.map((photo) => (
+              <button
+                key={photo.path}
+                type="button"
+                className={photo.isBestInDup ? 'thumb-btn is-kept' : 'thumb-btn is-flagged'}
+                title={`${photo.path} (sharpness ${Math.round(photo.sharpness ?? 0)})`}
+                onClick={() => onToggleKeep(photo.path)}
+              >
+                {urls[photo.path] ? (
+                  <img src={urls[photo.path]} alt={photo.name} loading="lazy" />
+                ) : (
+                  <div className="thumb-placeholder" aria-hidden="true" />
+                )}
+                <span className={photo.isBestInDup ? 'thumb-badge kept' : 'thumb-badge flagged'}>
+                  {photo.isBestInDup ? '✓ Keep' : 'Duplicate'}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+      {remaining > 0 && (
+        <div className="show-more-wrap">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setVisibleGroups((c) => c + DUP_GROUP_PAGE_SIZE)}
+          >
+            Show more (+{Math.min(DUP_GROUP_PAGE_SIZE, remaining)} groups)
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function BlurryView({ blurryPhotos, blurThreshold, onThresholdChange, onToggleKeep }) {
+  const [visibleCount, setVisibleCount] = useState(BLURRY_PAGE_SIZE)
+  const shownPhotos = blurryPhotos.slice(0, visibleCount)
+  const urls = useThumbUrls(shownPhotos)
+  const remaining = blurryPhotos.length - shownPhotos.length
+
+  return (
+    <div className="blur-view">
+      <div className="blur-controls">
+        <label htmlFor="blur-strictness">
+          Blur strictness: <strong>{blurThreshold}</strong>
+        </label>
+        <input
+          id="blur-strictness"
+          type="range"
+          min={5}
+          max={150}
+          step={1}
+          value={blurThreshold}
+          onChange={(e) => onThresholdChange(Number(e.target.value))}
+        />
+        <span className="day-count">
+          {blurryPhotos.filter((p) => p.isBlurry).length.toLocaleString()} flagged · click a photo
+          to toggle keep
+        </span>
+      </div>
+
+      {blurryPhotos.length === 0 ? (
+        <p className="empty-state">No photos below sharpness {blurThreshold}.</p>
+      ) : (
+        <>
+          <div className="thumb-grid">
+            {shownPhotos.map((photo) => (
+              <button
+                key={photo.path}
+                type="button"
+                className={photo.isBlurry ? 'thumb-btn is-flagged' : 'thumb-btn is-kept'}
+                title={photo.path}
+                onClick={() => onToggleKeep(photo.path)}
+              >
+                {urls[photo.path] ? (
+                  <img src={urls[photo.path]} alt={photo.name} loading="lazy" />
+                ) : (
+                  <div className="thumb-placeholder" aria-hidden="true" />
+                )}
+                <span className={photo.isBlurry ? 'thumb-badge flagged' : 'thumb-badge kept'}>
+                  {photo.isBlurry ? `Blurry · ${Math.round(photo.sharpness ?? 0)}` : `✓ Keep · ${Math.round(photo.sharpness ?? 0)}`}
+                </span>
+              </button>
+            ))}
+          </div>
+          {remaining > 0 && (
+            <div className="show-more-wrap">
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setVisibleCount((c) => c + BLURRY_PAGE_SIZE)}
+              >
+                Show more (+{Math.min(BLURRY_PAGE_SIZE, remaining)})
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function PhotoGrid({
   folderName,
   groups,
   sceneGroups,
+  dupGroups,
+  blurryPhotos,
+  blurThreshold,
   counts,
   sceneProgress,
   modelProgress,
+  qualityProgress,
   clipDevice,
   sceneError,
+  onBlurThresholdChange,
+  onToggleDupKeep,
+  onToggleBlurryKeep,
   onStartOver,
 }) {
   const [activeTab, setActiveTab] = useState('day')
@@ -26,6 +221,15 @@ export default function PhotoGrid({
     sceneProgress && sceneProgress.total > 0
       ? Math.min(100, Math.round((sceneProgress.done / sceneProgress.total) * 100))
       : 0
+  const qualityPct =
+    qualityProgress && qualityProgress.total > 0
+      ? Math.min(100, Math.round((qualityProgress.done / qualityProgress.total) * 100))
+      : 0
+
+  const dupCount = dupGroups
+    ? dupGroups.reduce((sum, g) => sum + g.photos.filter((p) => !p.isBestInDup).length, 0)
+    : null
+  const blurryCount = blurryPhotos ? blurryPhotos.filter((p) => p.isBlurry).length : null
 
   return (
     <section className="results-screen">
@@ -81,6 +285,25 @@ export default function PhotoGrid({
         </div>
       )}
 
+      {qualityProgress && (
+        <div className="pass-banner">
+          <div className="pass-banner-head">
+            <span>Checking blur &amp; duplicates</span>
+            <span className="progress-text">{qualityProgress.progressText}</span>
+          </div>
+          <div className="progress-track">
+            <div
+              className={
+                qualityProgress.stage === 'duplicates'
+                  ? 'progress-fill indeterminate'
+                  : 'progress-fill'
+              }
+              style={qualityProgress.stage === 'duplicates' ? undefined : { width: `${qualityPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {sceneError && <p className="warning error-banner">{sceneError}</p>}
 
       {groups.length === 0 ? (
@@ -108,6 +331,24 @@ export default function PhotoGrid({
             >
               By Scene
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'duplicates'}
+              className={activeTab === 'duplicates' ? 'tab-btn active' : 'tab-btn'}
+              onClick={() => setActiveTab('duplicates')}
+            >
+              {dupCount === null ? 'Duplicates' : `Duplicates (${dupCount})`}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'blurry'}
+              className={activeTab === 'blurry' ? 'tab-btn active' : 'tab-btn'}
+              onClick={() => setActiveTab('blurry')}
+            >
+              {blurryCount === null ? 'Blurry' : `Blurry (${blurryCount})`}
+            </button>
           </div>
 
           {activeTab === 'day' && (
@@ -132,6 +373,27 @@ export default function PhotoGrid({
                 <p className="empty-state">Tagging scenes with CLIP… groups will appear here shortly.</p>
               )}
             </div>
+          )}
+
+          {activeTab === 'duplicates' && (
+            dupGroups ? (
+              <DuplicatesView dupGroups={dupGroups} onToggleKeep={onToggleDupKeep} />
+            ) : (
+              <p className="empty-state">Checking exact and near-duplicates… results will appear shortly.</p>
+            )
+          )}
+
+          {activeTab === 'blurry' && (
+            blurryPhotos ? (
+              <BlurryView
+                blurryPhotos={blurryPhotos}
+                blurThreshold={blurThreshold}
+                onThresholdChange={onBlurThresholdChange}
+                onToggleKeep={onToggleBlurryKeep}
+              />
+            ) : (
+              <p className="empty-state">Scoring photo sharpness… results will appear shortly.</p>
+            )
           )}
         </>
       )}

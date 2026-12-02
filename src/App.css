@@ -290,3 +290,97 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   margin-top: 14px;
   text-align: center;
 }
+
+/* Duplicates and Blurry tabs */
+.dup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.dup-row {
+  background: #fff;
+  border: 1px solid #e5e5e0;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.dup-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.dup-row-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.thumb-btn {
+  position: relative;
+  padding: 0;
+  margin: 0;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #e5e5e0;
+  border: 2px solid transparent;
+}
+
+.thumb-btn.is-kept {
+  border-color: #1d6b4f;
+}
+
+.thumb-btn.is-flagged {
+  border-color: #b45309;
+}
+
+.thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.thumb-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+}
+
+.thumb-badge.kept {
+  background: #1d6b4f;
+}
+
+.thumb-badge.flagged {
+  background: #b45309;
+}
+
+.blur-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 1px solid #e5e5e0;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.blur-controls input[type='range'] {
+  width: 220px;
+  accent-color: #1d6b4f;
+}

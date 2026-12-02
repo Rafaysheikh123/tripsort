@@ -34,6 +34,9 @@ function l2Normalise(vec) {
 }
 
 function extractRows(tensor) {
+  if (tensor.type !== 'float32') {
+    tensor = tensor.to('float32')
+  }
   const [batch, dim] = tensor.dims
   const data = tensor.data
   const rows = new Array(batch)
