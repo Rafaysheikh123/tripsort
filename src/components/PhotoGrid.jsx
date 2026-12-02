@@ -1,148 +1,22 @@
-// Grid of photo thumbnails with By Day, By Scene, By Person, Duplicates, and Blurry tabs.
-import { useEffect, useMemo, useRef, useState } from 'react'
+// Grid of photo thumbnails with By Day, By Scene, By Person, Duplicates, Blurry, Search, Best 20 and By Place tabs.
+import { useMemo, useState } from 'react'
 import { dayLabel } from '../lib/days.js'
-import { getThumb } from '../lib/db.js'
-import GroupView from './GroupView.jsx'
+import { MAX_BLUR_THRESHOLD, MIN_BLUR_THRESHOLD } from '../lib/qualityPass.js'
+import BestView from './BestView.jsx'
+import BudgetedGroupList from './GroupList.jsx'
 import PeopleCards from './PeopleCards.jsx'
+import PlacesView from './PlacesView.jsx'
+import SearchView from './SearchView.jsx'
+import useThumbUrls from './useThumbUrls.js'
 
 const BLURRY_PAGE_SIZE = 60
 const MAX_BLURRY_WINDOW = 240
 const MAX_DUP_PAGE_THUMBS = 300
-const MAX_EXPANDED_THUMBS = 300
-const INITIAL_EXPANDED_BUDGET = 240
-const DEFAULT_GROUP_SHOWN = 60
 
 function deviceLabel(device) {
   if (device === 'webgpu') return 'Running on GPU (WebGPU)'
   if (device === 'wasm') return 'Running on CPU'
   return null
-}
-
-function useThumbUrls(photos) {
-  const [urls, setUrls] = useState({})
-  const urlsRef = useRef(new Map())
-
-  useEffect(() => {
-    const map = urlsRef.current
-    return () => {
-      for (const url of map.values()) {
-        URL.revokeObjectURL(url)
-      }
-      map.clear()
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    const map = urlsRef.current
-    const shownSet = new Set(photos.map((p) => p.path))
-
-    let revokedAny = false
-    for (const [path, url] of map.entries()) {
-      if (!shownSet.has(path)) {
-        URL.revokeObjectURL(url)
-        map.delete(path)
-        revokedAny = true
-      }
-    }
-    if (revokedAny) {
-      setUrls(Object.fromEntries(map.entries()))
-    }
-
-    const missing = photos.filter((photo) => !map.has(photo.path))
-    if (missing.length === 0) return
-
-    async function load() {
-      const batch = []
-      for (const photo of missing) {
-        if (cancelled) break
-        const blob = await getThumb(photo.path)
-        if (cancelled) break
-        if (blob && !map.has(photo.path) && shownSet.has(photo.path)) {
-          const url = URL.createObjectURL(blob)
-          map.set(photo.path, url)
-          batch.push([photo.path, url])
-        }
-        if (batch.length >= 15) {
-          const toCommit = batch.splice(0, batch.length)
-          setUrls((prev) => {
-            const next = { ...prev }
-            for (const [path, url] of toCommit) next[path] = url
-            return next
-          })
-        }
-      }
-      if (!cancelled && batch.length > 0) {
-        setUrls((prev) => {
-          const next = { ...prev }
-          for (const [path, url] of batch) next[path] = url
-          return next
-        })
-      }
-    }
-
-    load()
-    return () => {
-      cancelled = true
-    }
-  }, [photos])
-
-  return urls
-}
-
-function BudgetedGroupList({ groups, getKey, getTitle }) {
-  const [expandedOrder, setExpandedOrder] = useState(() => {
-    const initial = []
-    let budget = 0
-    for (const g of groups) {
-      const cost = Math.min(DEFAULT_GROUP_SHOWN, g.photos.length)
-      if (initial.length === 0 || budget + cost <= INITIAL_EXPANDED_BUDGET) {
-        initial.push(getKey(g))
-        budget += cost
-      }
-    }
-    return initial
-  })
-
-  const expandedSet = useMemo(() => new Set(expandedOrder), [expandedOrder])
-
-  function handleToggle(key) {
-    setExpandedOrder((prev) => {
-      if (prev.includes(key)) {
-        return prev.filter((k) => k !== key)
-      }
-      const byKey = new Map(groups.map((g) => [getKey(g), g]))
-      const targetCost = Math.min(DEFAULT_GROUP_SHOWN, byKey.get(key)?.photos.length ?? 0)
-      const next = [...prev]
-      const costOf = (keys) =>
-        keys.reduce(
-          (sum, k) => sum + Math.min(DEFAULT_GROUP_SHOWN, byKey.get(k)?.photos.length ?? 0),
-          0,
-        )
-      while (next.length > 0 && costOf(next) + targetCost > MAX_EXPANDED_THUMBS) {
-        next.shift()
-      }
-      next.push(key)
-      return next
-    })
-  }
-
-  return (
-    <div className="days-list">
-      {groups.map((group) => {
-        const key = getKey(group)
-        return (
-          <GroupView
-            key={key}
-            title={getTitle(group)}
-            photos={group.photos}
-            expanded={expandedSet.has(key)}
-            onToggle={() => handleToggle(key)}
-          />
-        )
-      })}
-    </div>
-  )
 }
 
 function DuplicatesView({ dupGroups, onToggleKeep }) {
@@ -273,9 +147,9 @@ function BlurryView({ blurryPhotos, blurThreshold, onThresholdChange, onToggleKe
         <input
           id="blur-strictness"
           type="range"
-          min={5}
-          max={150}
-          step={1}
+          min={MIN_BLUR_THRESHOLD}
+          max={MAX_BLUR_THRESHOLD}
+          step={10}
           value={blurThreshold}
           onChange={(e) => onThresholdChange(Number(e.target.value))}
         />
@@ -330,11 +204,16 @@ function BlurryView({ blurryPhotos, blurThreshold, onThresholdChange, onToggleKe
 
 export default function PhotoGrid({
   folderName,
+  dirHandle,
+  scannedPhotos,
   groups,
   sceneGroups,
   peopleData,
   dupGroups,
   blurryPhotos,
+  bestPhotos,
+  placeGroups,
+  placeNames,
   blurThreshold,
   faceEps,
   facesEdited,
@@ -357,6 +236,7 @@ export default function PhotoGrid({
   onNotThisPerson,
   onToggleDupKeep,
   onToggleBlurryKeep,
+  onPlaceNames,
   onPause,
   onResume,
   onRetryPass,
@@ -406,7 +286,7 @@ export default function PhotoGrid({
             {normalCount.toLocaleString()} sorted ({counts.photos.toLocaleString()} scanned) across{' '}
             {groups.length} {groups.length === 1 ? 'day' : 'days'} · {counts.heic.toLocaleString()}{' '}
             HEIC skipped · {counts.videos.toLocaleString()} videos skipped ·{' '}
-            {counts.errors.toLocaleString()} errors
+            {counts.errors.toLocaleString()} {counts.errors === 1 ? 'error' : 'errors'}
           </p>
         </div>
         <div className="review-actions-top">
@@ -581,6 +461,33 @@ export default function PhotoGrid({
             >
               {blurryCount === null ? 'Blurry' : `Blurry (${blurryCount})`}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'search'}
+              className={activeTab === 'search' ? 'tab-btn active' : 'tab-btn'}
+              onClick={() => setActiveTab('search')}
+            >
+              Search
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'best'}
+              className={activeTab === 'best' ? 'tab-btn active' : 'tab-btn'}
+              onClick={() => setActiveTab('best')}
+            >
+              Best 20
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'place'}
+              className={activeTab === 'place' ? 'tab-btn active' : 'tab-btn'}
+              onClick={() => setActiveTab('place')}
+            >
+              By Place ({placeGroups.length})
+            </button>
           </div>
 
           {activeTab === 'day' && (
@@ -639,6 +546,24 @@ export default function PhotoGrid({
             ) : (
               <p className="empty-state">Scoring photo sharpness… results will appear shortly.</p>
             )
+          )}
+
+          {activeTab === 'search' && (
+            <SearchView
+              photos={scannedPhotos}
+              dirHandle={dirHandle}
+              ready={Boolean(sceneGroups && blurryPhotos)}
+            />
+          )}
+
+          {activeTab === 'best' && <BestView bestPhotos={bestPhotos} placeNames={placeNames} />}
+
+          {activeTab === 'place' && (
+            <PlacesView
+              placeGroups={placeGroups}
+              placeNames={placeNames}
+              onPlaceNames={onPlaceNames}
+            />
           )}
         </>
       )}

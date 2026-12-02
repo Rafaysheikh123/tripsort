@@ -1,5 +1,5 @@
 // Web Worker: face detection, face embeddings, and DBSCAN clustering with Human.
-import Human, { match } from '@vladmandic/human'
+import Human from '@vladmandic/human'
 import { clusterFaces } from '../lib/cluster.js'
 
 const MODEL_BASE_PATH = 'https://cdn.jsdelivr.net/npm/@vladmandic/human/models/'
@@ -147,7 +147,7 @@ async function detectBatch(items) {
 }
 
 function clusterBatch({ faces, eps }) {
-  const { clusters, noise, stats } = clusterFaces(faces, eps, match.similarity)
+  const { clusters, noise, stats } = clusterFaces(faces, eps)
   return {
     clusters: clusters.map((cluster) => cluster.map((idx) => faces[idx].faceId)),
     noise: noise.map((idx) => faces[idx].faceId),

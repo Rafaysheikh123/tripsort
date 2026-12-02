@@ -1,5 +1,6 @@
 // Data-driven pipeline controller with Wake Lock, resume state, and batch-level pause.
-import { DEFAULT_FACE_EPS } from './cluster.js'
+import { SHARPNESS_METRIC } from './blur.js'
+import { DEFAULT_FACE_EPS, FACE_METRIC } from './cluster.js'
 import { buildDayGroups } from './days.js'
 import {
   getAllFaceMeta,
@@ -7,9 +8,10 @@ import {
   getAllPhotos,
   getEmbeddingKeys,
   getMeta,
+  putPhotos,
   setMeta,
 } from './db.js'
-import { buildPeopleViewData, runFacePass } from './facePass.js'
+import { buildPeopleViewData, clusterStoredFaces, runFacePass } from './facePass.js'
 import { placement } from './placement.js'
 import { DEFAULT_BLUR_THRESHOLD, runQualityPass } from './qualityPass.js'
 import { scanFolder } from './scan.js'
@@ -27,7 +29,7 @@ async function acquireWakeLock() {
 }
 
 export async function loadSavedState() {
-  const [
+  let [
     allPhotos,
     savedFolderName,
     savedDirHandle,
@@ -36,6 +38,8 @@ export async function loadSavedState() {
     savedBlurThreshold,
     savedFaceEps,
     savedFacesEdited,
+    savedFaceMetric,
+    savedSharpnessMetric,
     embKeys,
     faceMeta,
     people,
@@ -48,6 +52,8 @@ export async function loadSavedState() {
     getMeta('blurThreshold'),
     getMeta('faceEps'),
     getMeta('facesEdited'),
+    getMeta('faceMetric'),
+    getMeta('sharpnessMetric'),
     getEmbeddingKeys(),
     getAllFaceMeta(),
     getAllPeople(),
@@ -55,6 +61,25 @@ export async function loadSavedState() {
 
   if (!allPhotos.length && !savedDirHandle) {
     return { status: 'empty' }
+  }
+
+  // Sharpness scores from an older TripSort version (one variance for the whole photo) are cleared,
+  // so the blur pass scores them again with the tile method and the new default threshold.
+  if (savedSharpnessMetric !== SHARPNESS_METRIC && allPhotos.some((p) => p.sharpness != null)) {
+    for (const photo of allPhotos) photo.sharpness = null
+    await putPhotos(allPhotos)
+    await setMeta('blurThreshold', DEFAULT_BLUR_THRESHOLD)
+    savedBlurThreshold = DEFAULT_BLUR_THRESHOLD
+  }
+
+  // Faces grouped by an older TripSort version (Human's similarity score) are grouped again
+  // with cosine similarity. This only needs the stored face embeddings, not the folder.
+  if (faceMeta.length > 0 && savedFaceMetric !== FACE_METRIC) {
+    const regrouped = await clusterStoredFaces(DEFAULT_FACE_EPS)
+    faceMeta = regrouped.faces
+    people = regrouped.people
+    savedFaceEps = regrouped.faceEps
+    savedFacesEdited = false
   }
 
   const phaseDone = typeof savedPhase === 'number' ? savedPhase : 0
@@ -72,9 +97,7 @@ export async function loadSavedState() {
   const faceCandidates = scanned.filter(
     (p) => placement(p) === 'normal' && !EXCLUDED_FACE_SCENES.has(p.scene),
   )
-  const needsFaces =
-    faceCandidates.some((p) => p.faceIds == null) ||
-    (faceMeta.length > 0 && people.length === 0)
+  const needsFaces = faceCandidates.some((p) => p.faceIds == null)
 
   if (phaseDone >= 4 && !needsScenes && !needsQuality && !needsFaces) {
     return {
@@ -249,14 +272,19 @@ export async function runPipeline(
       })
     }
 
-    // Pass 4: faces — run if any eligible photo has faceIds == null, or people store empty with faces.
-    const [faceMeta, existingPeople] = await Promise.all([getAllFaceMeta(), getAllPeople()])
+    // Pass 4: faces — run if any eligible photo has faceIds == null, or faces were never grouped
+    // with cosine similarity (a person can have zero cards when every face is unmatched).
+    const [faceMeta, existingPeople, faceMetric] = await Promise.all([
+      getAllFaceMeta(),
+      getAllPeople(),
+      getMeta('faceMetric'),
+    ])
     const eligible = latestScanned.filter(
       (p) => placement(p) === 'normal' && !EXCLUDED_FACE_SCENES.has(p.scene),
     )
     const needsFaces =
       eligible.some((p) => p.faceIds == null) ||
-      (faceMeta.length > 0 && existingPeople.length === 0)
+      (faceMeta.length > 0 && faceMetric !== FACE_METRIC)
 
     if (needsFaces) {
       try {

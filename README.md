@@ -1,6 +1,17 @@
 # TripSort
 
-Sort up to 16,000 trip photos into folders (`By Day`, `By Scene`, `By Person`, `Duplicates`, `Blurry`, `Unsorted`, `Videos`) completely inside Chrome or Edge — your photos never leave your laptop.
+Sort up to 16,000 trip photos into folders (`By Day`, `By Scene`, `By Person`, `Duplicates`, `Blurry`, `Unsorted`, `Videos`, plus `Best 20` and `By Place`) completely inside Chrome or Edge — your photos never leave your laptop.
+
+Live site: https://tripsort-six.vercel.app
+
+## Extras (Phase 7)
+
+- **Search** — type what you remember ("sunset at the beach"). CLIP turns the words into an embedding and TripSort shows the 60 photos with the highest cosine similarity (score 0.20 or more). **Save as folder** copies them to `TripSort Sorted/Search - <words>/`.
+- **Best 20** — the sharpest photos, spread across days and scenes, skipping any photo that looks almost the same as one already picked (CLIP cosine 0.85 or more).
+- **By Place** — photos with GPS are grouped into areas of about 1 km. Place names appear only after you click **Look up place names**, which sends just the rounded map coordinates (never photos) to OpenStreetMap Nominatim, one request per second. Names are cached in the browser. Place names © OpenStreetMap contributors.
+- **Trip story** — on the Best 20 tab, paste your own Gemini API key once (it stays in this browser's localStorage). After you confirm, the 20 small thumbnails plus each photo's day, scene and place name are sent to Google Gemini, which writes a short story with a **Copy** button.
+
+Everything else, including all the AI for scenes, faces, duplicates and blur, runs on your laptop.
 
 ## Run locally
 

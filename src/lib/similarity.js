@@ -8,3 +8,14 @@ export function cosine(a, b) {
   }
   return dot
 }
+
+// Top-k search: score every candidate with cosine similarity and keep the k best above minScore.
+export function topK(query, entries, k, minScore = -Infinity) {
+  const scored = []
+  for (const [key, vec] of entries) {
+    const score = cosine(query, vec)
+    if (score >= minScore) scored.push({ key, score })
+  }
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, k)
+}

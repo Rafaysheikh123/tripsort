@@ -78,6 +78,7 @@ export async function getThumb(path) {
 
 export async function putEmbeddings(entries) {
   if (!entries.length) return
+  embeddingMapPromise = null
   const db = await getDB()
   const tx = db.transaction('embeddings', 'readwrite')
   for (const [path, embedding] of entries) {
@@ -108,6 +109,17 @@ export async function getAllEmbeddings() {
   return entries
 }
 
+// All photo embeddings in one Map (path -> Float32Array), read once for search and Best 20.
+// The copy is dropped whenever embeddings are written or deleted.
+let embeddingMapPromise = null
+
+export function getEmbeddingMap() {
+  if (!embeddingMapPromise) {
+    embeddingMapPromise = getAllEmbeddings().then((entries) => new Map(entries))
+  }
+  return embeddingMapPromise
+}
+
 export async function setMeta(name, value) {
   const db = await getDB()
   return db.put('meta', value, name)
@@ -119,11 +131,15 @@ export async function getMeta(name) {
 }
 
 export async function clearAll() {
+  embeddingMapPromise = null
   const db = await getDB()
+  // Place names belong to map coordinates, not to a folder, so they survive a fresh start.
+  const placeNames = await db.get('meta', 'placeNames')
   const tx = db.transaction(ALL_STORES, 'readwrite')
   for (const storeName of ALL_STORES) {
     tx.objectStore(storeName).clear()
   }
+  if (placeNames) tx.objectStore('meta').put(placeNames, 'placeNames')
   await tx.done
 }
 
@@ -217,6 +233,7 @@ export async function getAllPeople() {
 
 export async function deletePhotoData(paths, { includePhotoAndThumb = true } = {}) {
   if (!paths.length) return 0
+  embeddingMapPromise = null
   const db = await getDB()
   const tx = db.transaction(['photos', 'thumbs', 'embeddings', 'faces'], 'readwrite')
   const photosStore = tx.objectStore('photos')

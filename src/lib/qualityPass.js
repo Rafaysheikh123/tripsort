@@ -1,10 +1,15 @@
 // Blur scoring and exact/near-duplicate detection (Phase 3).
+import { SHARPNESS_METRIC } from './blur.js'
 import { getAllEmbeddings, getAllPhotos, getMeta, getThumb, putPhotos, setMeta } from './db.js'
 import { createEtaTracker } from './eta.js'
 import { getFileByPath } from './fs.js'
 import { placement } from './placement.js'
 
-export const DEFAULT_BLUR_THRESHOLD = 40
+// Tuned on a real 188-photo test folder: every photo scoring under 450 was shaky or out of focus,
+// while plain-wall and dim photos that were sharp scored 530 or more. The median photo scored ~2000.
+export const DEFAULT_BLUR_THRESHOLD = 450
+export const MIN_BLUR_THRESHOLD = 100
+export const MAX_BLUR_THRESHOLD = 1500
 const BATCH_SIZE = 32
 const EXACT_HASH_BYTES = 65_536
 
@@ -150,6 +155,7 @@ export async function runQualityPass(dirHandle, { onProgress, shouldPause, signa
   const savedThreshold = await getMeta('blurThreshold')
   const threshold = typeof savedThreshold === 'number' ? savedThreshold : DEFAULT_BLUR_THRESHOLD
   await setMeta('blurThreshold', threshold)
+  await setMeta('sharpnessMetric', SHARPNESS_METRIC)
 
   // 1. Laplacian variance sharpness in batches of 32.
   const toScore = scannedPhotos.filter((p) => p.sharpness == null)

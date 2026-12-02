@@ -1,5 +1,6 @@
 // Cards for each person found, loading face crops lazily from IndexedDB.
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { MAX_FACE_EPS, MIN_FACE_EPS } from '../lib/cluster.js'
 import { getFaceCropsByIds } from '../lib/db.js'
 import GroupView from './GroupView.jsx'
 
@@ -200,8 +201,8 @@ export default function PeopleCards({
         <input
           id="face-strictness"
           type="range"
-          min={0.15}
-          max={0.75}
+          min={MIN_FACE_EPS}
+          max={MAX_FACE_EPS}
           step={0.01}
           value={faceEps}
           disabled={facesEdited}

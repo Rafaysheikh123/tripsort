@@ -1,10 +1,11 @@
 // Screens and app state for TripSort.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import FolderPicker from './components/FolderPicker.jsx'
 import PhotoGrid from './components/PhotoGrid.jsx'
 import ProgressBar from './components/ProgressBar.jsx'
 import ReviewScreen from './components/ReviewScreen.jsx'
+import { pickBestPhotos } from './lib/best.js'
 import { DEFAULT_FACE_EPS } from './lib/cluster.js'
 import { buildDayGroups } from './lib/days.js'
 import {
@@ -18,6 +19,7 @@ import {
 import { buildPeopleViewData, clusterStoredFaces } from './lib/facePass.js'
 import { ensureReadWritePermission } from './lib/fs.js'
 import { loadSavedState, runPipeline } from './lib/pipeline.js'
+import { buildPlaceGroups, loadPlaceNames } from './lib/places.js'
 import {
   DEFAULT_BLUR_THRESHOLD,
   applyBlurThreshold,
@@ -61,6 +63,8 @@ export default function App() {
   const [faceEps, setFaceEps] = useState(DEFAULT_FACE_EPS)
   const [facesEdited, setFacesEdited] = useState(false)
   const [peopleData, setPeopleData] = useState(null)
+  const [bestPhotos, setBestPhotos] = useState(null)
+  const [placeNames, setPlaceNames] = useState({})
   const [isPaused, setIsPaused] = useState(false)
   const [isPausing, setIsPausing] = useState(false)
   const [error, setError] = useState(null)
@@ -75,6 +79,27 @@ export default function App() {
   const hasScenesRef = useRef(false)
   const hasQualityRef = useRef(false)
   const hasFacesRef = useRef(false)
+
+  // By Place groups follow the photos (blur, duplicates) and any looked-up place names.
+  const placeGroups = useMemo(
+    () => buildPlaceGroups(scannedPhotos, placeNames),
+    [scannedPhotos, placeNames],
+  )
+
+  // Best 20 needs CLIP embeddings (scenes) and the blur + duplicate pass, so it waits for both.
+  const bestReady = Boolean(sceneGroups && dupGroups)
+  useEffect(() => {
+    if (!bestReady) return
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      const picked = await pickBestPhotos(scannedPhotos)
+      if (!cancelled) setBestPhotos(picked)
+    }, 300)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [bestReady, scannedPhotos])
 
   function syncDerivedViews(photos, nextFaces = faces, nextPeople = people) {
     setScanResult((prev) => (prev ? { ...prev, groups: buildDayGroups(photos) } : prev))
@@ -93,6 +118,9 @@ export default function App() {
   useEffect(() => {
     let cancelled = false
     async function restore() {
+      loadPlaceNames()
+        .then((names) => !cancelled && setPlaceNames(names))
+        .catch(() => {})
       const saved = await loadSavedState()
       if (cancelled || saved.status === 'empty') return
 
@@ -168,6 +196,7 @@ export default function App() {
       setFaceEps(DEFAULT_FACE_EPS)
       setFacesEdited(false)
       setPeopleData(null)
+      setBestPhotos(null)
       setScreen('scanning')
     } else if (!scanResult) {
       setProgress(INITIAL_PROGRESS)
@@ -485,6 +514,7 @@ export default function App() {
     setFaceEps(DEFAULT_FACE_EPS)
     setFacesEdited(false)
     setPeopleData(null)
+    setBestPhotos(null)
     setIsPaused(false)
     setIsPausing(false)
     setFailedPass(null)
@@ -524,11 +554,16 @@ export default function App() {
       {screen === 'grid' && scanResult && (
         <PhotoGrid
           folderName={scanResult.folderName}
+          dirHandle={dirHandle}
+          scannedPhotos={scannedPhotos}
           groups={scanResult.groups}
           sceneGroups={sceneGroups}
           peopleData={peopleData}
           dupGroups={dupGroups}
           blurryPhotos={blurryPhotos}
+          bestPhotos={bestReady ? bestPhotos : null}
+          placeGroups={placeGroups}
+          placeNames={placeNames}
           blurThreshold={blurThreshold}
           faceEps={faceEps}
           facesEdited={facesEdited}
@@ -551,6 +586,7 @@ export default function App() {
           onNotThisPerson={handleNotThisPerson}
           onToggleDupKeep={handleToggleDupKeep}
           onToggleBlurryKeep={handleToggleBlurryKeep}
+          onPlaceNames={setPlaceNames}
           onPause={handlePause}
           onResume={handleResumeInSession}
           onRetryPass={handleResumeInSession}
@@ -567,6 +603,8 @@ export default function App() {
           peopleData={peopleData}
           dupGroups={dupGroups}
           blurryPhotos={blurryPhotos}
+          bestPhotos={bestReady ? bestPhotos : null}
+          placeGroups={placeGroups}
           counts={scanResult.counts}
           blurThreshold={blurThreshold}
           faceEps={faceEps}

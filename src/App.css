@@ -185,6 +185,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .tabs-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 18px;
   border-bottom: 1px solid #e5e5e0;
@@ -674,4 +675,118 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* Search, Best 20 and By Place tabs (Phase 7) */
+.thumb-card.has-badge {
+  position: relative;
+}
+
+.blur-controls button {
+  padding: 8px 16px;
+  font-size: 14px;
+}
+
+.search-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.search-bar input,
+.story-key-form input {
+  flex: 1;
+  min-width: 220px;
+  font: inherit;
+  font-size: 16px;
+  padding: 11px 14px;
+  border: 1px solid #d2d2d7;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.chip {
+  padding: 6px 14px;
+  font-size: 14px;
+  border-radius: 999px;
+  background: #e6f3ed;
+  color: #15533c;
+}
+
+.chip:hover {
+  background: #d4ebe0;
+}
+
+.search-results-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 12px;
+  font-size: 14px;
+  color: #444;
+}
+
+.search-view .done-banner,
+.search-view .warning,
+.places-view .warning {
+  margin: 0 0 12px;
+}
+
+.story-box {
+  margin-top: 24px;
+  background: #fff;
+  border: 1px solid #e5e5e0;
+  border-radius: 10px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.story-box h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.story-actions,
+.story-key-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.story-card {
+  background: #f7f7f5;
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.story-card p {
+  margin: 0;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.osm-credit {
+  margin-top: 16px;
+  font-size: 12px;
+  color: #666;
+}
+
+.osm-credit a,
+.review-note a {
+  color: #1d6b4f;
 }

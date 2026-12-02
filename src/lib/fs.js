@@ -103,6 +103,10 @@ export function buildOutputPlan({
   includeDay,
   includeScene,
   includePerson,
+  bestPhotos = [],
+  includeBest = false,
+  placeGroups = [],
+  includePlace = false,
 }) {
   const tasks = []
   const isMove = mode === 'move'
@@ -207,6 +211,26 @@ export function buildOutputPlan({
     }
   }
 
+  // Best 20 and By Place (Phase 7) are extra copies of normal photos, so Copy mode only.
+  if (!isMove && includeBest) {
+    for (const photo of bestPhotos) {
+      tasks.push({ path: photo.path, name: photo.name, size: photo.size ?? 0, segments: ['Best 20'] })
+    }
+  }
+  if (!isMove && includePlace) {
+    for (const group of placeGroups) {
+      const placeName = sanitizeFolderName(group.title)
+      for (const photo of group.photos) {
+        tasks.push({
+          path: photo.path,
+          name: photo.name,
+          size: photo.size ?? 0,
+          segments: ['By Place', placeName],
+        })
+      }
+    }
+  }
+
   const totalBytes = tasks.reduce((sum, t) => sum + t.size, 0)
   return { tasks, totalBytes }
 }
@@ -267,11 +291,21 @@ function reserveDestinationName(existingFiles, originalName, sourceSize) {
   return { skip: false, destName: candidate }
 }
 
-export async function writeOutput(dirHandle, tasks, { mode = 'copy', logText = '', onProgress, signal } = {}) {
+export async function writeOutput(
+  dirHandle,
+  tasks,
+  {
+    mode = 'copy',
+    logText = '',
+    onProgress,
+    signal,
+    // Folders created even when empty. A saved search passes [] so it only makes its own folder.
+    baseFolders = ['Duplicates', 'Blurry', 'Unsorted', 'Videos'],
+  } = {},
+) {
   const rootOut = await dirHandle.getDirectoryHandle(OUTPUT_FOLDER_NAME, { create: true })
 
-  // Ensure standard top-level folders exist even when empty.
-  for (const baseFolder of ['Duplicates', 'Blurry', 'Unsorted', 'Videos']) {
+  for (const baseFolder of baseFolders) {
     await rootOut.getDirectoryHandle(baseFolder, { create: true })
   }
 

@@ -65,6 +65,12 @@ function callWorker(type, payload) {
   })
 }
 
+// Embedding: CLIP text embeddings for search queries (loads only the text model).
+export async function embedTexts(texts) {
+  await callWorker('initText')
+  return callWorker('embedText', texts)
+}
+
 export function buildSceneGroups(photos) {
   const byScene = new Map()
   for (const photo of photos) {

@@ -1,5 +1,5 @@
 // Face detection and DBSCAN person clustering pass (Phase 4).
-import { DEFAULT_FACE_EPS } from './cluster.js'
+import { DEFAULT_FACE_EPS, FACE_METRIC } from './cluster.js'
 import {
   getAllFaceMeta,
   getAllFaces,
@@ -109,6 +109,7 @@ export async function clusterStoredFaces(eps = DEFAULT_FACE_EPS, { signal } = {}
   await replacePeople(people)
   if (signal?.aborted) return null
   await setMeta('faceEps', eps)
+  await setMeta('faceMetric', FACE_METRIC)
   await setMeta('facesEdited', false)
   if (signal?.aborted) return null
 
@@ -146,7 +147,7 @@ export function buildPeopleViewData(photos, faceMeta, people) {
   }
 
   const orderedPeople = [...people].sort(
-    (a, b) => b.faceCount - a.faceCount || a.name.localeCompare(b.name),
+    (a, b) => b.faceCount - a.faceCount || a.name.localeCompare(b.name, undefined, { numeric: true }),
   )
 
   const cards = orderedPeople.map((person) => {
@@ -198,9 +199,11 @@ export async function runFacePass(
   )
   const eligible = allCandidates.filter((p) => p.faceIds == null)
 
-  const savedEps = await getMeta('faceEps')
+  // A saved eps and manual edits only apply to faces already grouped with cosine similarity.
+  const sameMetric = (await getMeta('faceMetric')) === FACE_METRIC
+  const savedEps = sameMetric ? await getMeta('faceEps') : null
   const eps = typeof savedEps === 'number' ? savedEps : DEFAULT_FACE_EPS
-  const savedEdited = Boolean(await getMeta('facesEdited'))
+  const savedEdited = sameMetric && Boolean(await getMeta('facesEdited'))
 
   if (eligible.length > 0 && dirHandle) {
     onProgress?.({

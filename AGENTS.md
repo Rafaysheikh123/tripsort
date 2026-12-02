@@ -22,11 +22,13 @@ TripSort is a free website that sorts a big photo folder (up to 16,000 photos) i
 | UI | React + Vite, one `App.css`, no UI framework |
 | Read and write folders | File System Access API, `showDirectoryPicker({ mode: 'readwrite' })` |
 | Dates and GPS | `exifr` |
-| Scenes, duplicates, text search | CLIP via `@huggingface/transformers`, model `Xenova/clip-vit-base-patch32`, `CLIPVisionModelWithProjection` + `CLIPTextModelWithProjection`, device `webgpu`, fallback `wasm` with dtype `q8` |
+| Scenes, duplicates, text search | CLIP via `@huggingface/transformers`, model `Xenova/clip-vit-base-patch32`, `CLIPVisionModelWithProjection` + `CLIPTextModelWithProjection`, vision on device `webgpu` (fp16), fallback `wasm` with dtype `q4` (q8 drifted too far: scenes changed for 1 in 3 photos); text model on `wasm` `q8` |
 | Faces | `@vladmandic/human`, face detector + description (embedding), `modelBasePath: 'https://cdn.jsdelivr.net/npm/@vladmandic/human/models/'` |
 | Face grouping | DBSCAN from `density-clustering`, distance = 1 − similarity |
-| Blur | Laplacian variance on a grayscale 256 px thumbnail, own code |
+| Blur | Laplacian variance on a grayscale 256 px thumbnail (16 tiles, mean of the 3 sharpest), own code |
 | Storage | IndexedDB via `idb` |
+| Place names (Phase 7, opt-in) | OpenStreetMap Nominatim reverse geocoding with `fetch`, max 1 request/second, cached in IndexedDB |
+| Trip story (Phase 7, opt-in) | Google Gemini `gemini-4-hydrogen` REST `generateContent` with `fetch`; the user's own key lives only in localStorage |
 
 ## Files
 ```
@@ -40,9 +42,14 @@ src/
   lib/similarity.js       cosine similarity, top-k
   lib/blur.js             Laplacian variance
   lib/cluster.js          DBSCAN wrapper
+  lib/search.js           text search: CLIP text embedding + top-k (Phase 7a)
+  lib/best.js             Best 20 picker (Phase 7b)
+  lib/places.js           GPS cells + opt-in place names (Phase 7c)
+  lib/story.js            opt-in trip story with Gemini (Phase 7d)
   workers/clip.worker.js
   workers/face.worker.js
-  components/             FolderPicker, ProgressBar, PhotoGrid, GroupView, PeopleCards, ReviewScreen
+  components/             FolderPicker, ProgressBar, PhotoGrid, GroupView, PeopleCards, ReviewScreen,
+                          SearchView, BestView, PlacesView
 ```
 
 ## Data (IndexedDB database "tripsort")
@@ -52,7 +59,8 @@ src/
 - `embeddings` store, key = path: CLIP `Float32Array(512)`, L2-normalised
 - `faces` store, key = faceId: `{ faceId, path, box, crop, embedding, personId }`
 - `people` store, key = personId: `{ personId, name, coverFaceId, faceCount }`
-- `meta` store: `{ folderName, dirHandle, totalPhotos, lastBatchIndex, phaseDone }`
+- `meta` store: `{ folderName, dirHandle, totalPhotos, lastBatchIndex, phaseDone, blurThreshold, sharpnessMetric, faceEps, faceMetric, facesEdited, placeNames }`
+  (`placeNames` maps a rounded "lat,lon" cell to a name and survives Start over; the `...Metric` keys let a newer version redo old scores)
 
 ## Photo types
 Process `.jpg .jpeg .png .webp`. Do not run AI on `.heic .heif` or videos (`.mp4 .mov`). Copy them untouched into `Unsorted/` and `Videos/`.

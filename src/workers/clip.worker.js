@@ -11,6 +11,9 @@ import {
 env.allowLocalModels = false
 
 const MODEL_ID = 'Xenova/clip-vit-base-patch32'
+// CPU fallback for the vision model. On 120 test photos, 4-bit q4 (64 MB) matched the GPU model's
+// scene for 97 photos (median cosine 0.96); 8-bit q8 (89 MB) only for 81 (median cosine 0.87).
+const WASM_VISION_DTYPE = 'q4'
 
 let processor = null
 let tokenizer = null
@@ -77,6 +80,23 @@ async function pickWebgpuDtype() {
   return adapter.features.has('shader-f16') ? 'fp16' : 'fp32'
 }
 
+// Loads only the tokenizer and text model, so text search never loads the vision model.
+async function initTextModel() {
+  if (!tokenizer) {
+    tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID, {
+      progress_callback: reportProgress,
+    })
+  }
+  if (!textModel) {
+    // Text model only embeds short prompts and queries, so keep it on wasm/q8 to cut download size.
+    textModel = await CLIPTextModelWithProjection.from_pretrained(MODEL_ID, {
+      device: 'wasm',
+      dtype: 'q8',
+      progress_callback: reportProgress,
+    })
+  }
+}
+
 async function initModels() {
   if (processor && tokenizer && visionModel && textModel && visionDevice) {
     return { device: visionDevice }
@@ -87,19 +107,7 @@ async function initModels() {
       progress_callback: reportProgress,
     })
   }
-  if (!tokenizer) {
-    tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID, {
-      progress_callback: reportProgress,
-    })
-  }
-  if (!textModel) {
-    // Text model only embeds ~13 prompts, so keep it on wasm/q8 to cut download size.
-    textModel = await CLIPTextModelWithProjection.from_pretrained(MODEL_ID, {
-      device: 'wasm',
-      dtype: 'q8',
-      progress_callback: reportProgress,
-    })
-  }
+  await initTextModel()
 
   if (!visionModel) {
     const webgpuDtype = await pickWebgpuDtype().catch(() => null)
@@ -108,11 +116,11 @@ async function initModels() {
         await loadVisionModel('webgpu', webgpuDtype)
         return { device: visionDevice }
       } catch (err) {
-        console.warn(`WebGPU (${webgpuDtype}) init failed, falling back to wasm/q8:`, err)
+        console.warn(`WebGPU (${webgpuDtype}) init failed, falling back to wasm/${WASM_VISION_DTYPE}:`, err)
         await disposeVisionModel()
       }
     }
-    await loadVisionModel('wasm', 'q8')
+    await loadVisionModel('wasm', WASM_VISION_DTYPE)
   }
 
   return { device: visionDevice }
@@ -150,9 +158,9 @@ async function embedImages(items) {
     } catch (err) {
       if (visionDevice === 'webgpu' && !webgpuFailed) {
         webgpuFailed = true
-        console.warn('WebGPU inference failed, reloading vision model on wasm/q8:', err)
+        console.warn(`WebGPU inference failed, reloading vision model on wasm/${WASM_VISION_DTYPE}:`, err)
         await disposeVisionModel()
-        await loadVisionModel('wasm', 'q8')
+        await loadVisionModel('wasm', WASM_VISION_DTYPE)
         self.postMessage({ type: 'device', payload: { device: visionDevice } })
         const { image_embeds } = await visionModel(imageInputs)
         rows = extractRows(image_embeds)
@@ -180,6 +188,9 @@ self.onmessage = async (event) => {
     if (type === 'init') {
       const result = await initModels()
       self.postMessage({ id, ok: true, result })
+    } else if (type === 'initText') {
+      await initTextModel()
+      self.postMessage({ id, ok: true, result: null })
     } else if (type === 'embedText') {
       const { embeddings, transfer } = await embedText(payload)
       self.postMessage({ id, ok: true, result: embeddings }, transfer)

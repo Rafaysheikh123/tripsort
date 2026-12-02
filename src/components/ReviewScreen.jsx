@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { dayLabel } from '../lib/days.js'
 import { getAllPhotos, putPhotos } from '../lib/db.js'
 import { buildOutputPlan, ensureReadWritePermission, writeOutput } from '../lib/fs.js'
+import { UNKNOWN_PLACE } from '../lib/places.js'
 
 const FIVE_GB = 5 * 1024 * 1024 * 1024
 
@@ -21,6 +22,8 @@ export default function ReviewScreen({
   peopleData,
   dupGroups,
   blurryPhotos,
+  bestPhotos,
+  placeGroups,
   counts,
   blurThreshold,
   faceEps,
@@ -36,6 +39,11 @@ export default function ReviewScreen({
   const [includeDay, setIncludeDay] = useState(true)
   const [includeScene, setIncludeScene] = useState(true)
   const [includePerson, setIncludePerson] = useState(true)
+  const [includeBest, setIncludeBest] = useState(true)
+  // By Place is ticked by default only when some photos have GPS.
+  const [includePlace, setIncludePlace] = useState(() =>
+    placeGroups.some((g) => g.title !== UNKNOWN_PLACE),
+  )
   const [allDbPhotos, setAllDbPhotos] = useState(null)
   const [writing, setWriting] = useState(false)
   const [writeProgress, setWriteProgress] = useState(null)
@@ -63,26 +71,36 @@ export default function ReviewScreen({
   }, [])
 
   const effectivePhotos = allDbPhotos ?? scannedPhotos
+  const bestList = bestPhotos || []
+
+  // The same choices are used for the size preview and for the real write.
+  function planFor(allPhotos) {
+    return buildOutputPlan({
+      allPhotos,
+      faces,
+      people,
+      mode,
+      includeDay: mode === 'move' ? true : includeDay,
+      includeScene: mode === 'move' ? false : includeScene,
+      includePerson: mode === 'move' ? false : includePerson,
+      bestPhotos: bestList,
+      includeBest: mode === 'copy' && includeBest,
+      placeGroups,
+      includePlace: mode === 'copy' && includePlace,
+    })
+  }
 
   const plan = useMemo(
-    () =>
-      buildOutputPlan({
-        allPhotos: effectivePhotos,
-        faces,
-        people,
-        mode,
-        includeDay: mode === 'move' ? true : includeDay,
-        includeScene: mode === 'move' ? false : includeScene,
-        includePerson: mode === 'move' ? false : includePerson,
-      }),
-    [effectivePhotos, faces, people, mode, includeDay, includeScene, includePerson],
+    () => planFor(effectivePhotos),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectivePhotos, faces, people, mode, includeDay, includeScene, includePerson, includeBest, includePlace, bestPhotos, placeGroups],
   )
 
   function handleModeChange(nextMode) {
     if (nextMode === mode) return
     if (nextMode === 'move') {
       const ok = window.confirm(
-        'Move mode moves each original file into one folder (Duplicates, Blurry, Unsorted, Videos, or By Day) and deletes the original after verifying the copied size. By Scene and By Person are skipped. Continue?',
+        'Move mode moves each original file into one folder (Duplicates, Blurry, Unsorted, Videos, or By Day) and deletes the original after verifying the copied size. By Scene, By Person, Best 20 and By Place are skipped. Continue?',
       )
       if (!ok) return
     }
@@ -95,7 +113,7 @@ export default function ReviewScreen({
       `Timestamp: ${new Date().toISOString()}`,
       `Folder: ${folderName}`,
       `Mode: ${mode}`,
-      `Sets: By Day=${mode === 'move' || includeDay}, By Scene=${mode === 'copy' && includeScene}, By Person=${mode === 'copy' && includePerson}`,
+      `Sets: By Day=${mode === 'move' || includeDay}, By Scene=${mode === 'copy' && includeScene}, By Person=${mode === 'copy' && includePerson}, Best 20=${mode === 'copy' && includeBest}, By Place=${mode === 'copy' && includePlace}`,
       `Settings: blurThreshold=${blurThreshold}, faceEps=${faceEps}, clipDevice=${clipDevice || 'n/a'}, faceBackend=${faceBackend || 'n/a'}`,
       '',
       'Counts:',
@@ -106,6 +124,8 @@ export default function ReviewScreen({
       ...(peopleData
         ? [`  By Person (${peopleData.cards.length} people): ${peopleData.cards.reduce((s, c) => s + c.photos.length, 0)}`]
         : []),
+      `  Best 20: ${bestList.length}`,
+      `  By Place (${placeGroups.length} places): ${placeGroups.reduce((s, g) => s + g.photos.length, 0)}`,
       `  Duplicates: ${dupCount}`,
       `  Blurry: ${blurryCount}`,
       `  Unsorted (HEIC): ${counts.heic}`,
@@ -138,15 +158,7 @@ export default function ReviewScreen({
     }
 
     const latestPhotos = await getAllPhotos()
-    const latestPlan = buildOutputPlan({
-      allPhotos: latestPhotos,
-      faces,
-      people,
-      mode,
-      includeDay: mode === 'move' ? true : includeDay,
-      includeScene: mode === 'move' ? false : includeScene,
-      includePerson: mode === 'move' ? false : includePerson,
-    })
+    const latestPlan = planFor(latestPhotos)
 
     if (mode === 'move') {
       const confirmedMove = window.confirm(
@@ -250,6 +262,16 @@ export default function ReviewScreen({
                   ? peopleData.cards.reduce((s, c) => s + c.photos.length, 0)
                   : 0
                 ).toLocaleString()}
+              </strong>
+            </li>
+            <li>
+              <span>Best 20</span>
+              <strong>{bestList.length.toLocaleString()}</strong>
+            </li>
+            <li>
+              <span>By Place ({placeGroups.length} places)</span>
+              <strong>
+                {placeGroups.reduce((s, g) => s + g.photos.length, 0).toLocaleString()}
               </strong>
             </li>
             <li>
@@ -363,6 +385,26 @@ export default function ReviewScreen({
                 onChange={(e) => setIncludePerson(e.target.checked)}
               />
               <span>By Person {mode === 'move' && '(skipped in Move mode)'}</span>
+            </label>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={mode === 'copy' && includeBest && bestList.length > 0}
+                disabled={mode === 'move' || bestList.length === 0}
+                onChange={(e) => setIncludeBest(e.target.checked)}
+              />
+              <span>
+                Best 20 {mode === 'move' ? '(skipped in Move mode)' : bestList.length === 0 && '(not picked yet)'}
+              </span>
+            </label>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={mode === 'copy' && includePlace}
+                disabled={mode === 'move'}
+                onChange={(e) => setIncludePlace(e.target.checked)}
+              />
+              <span>By Place {mode === 'move' && '(skipped in Move mode)'}</span>
             </label>
             <p className="review-note">
               Duplicates, Blurry, Unsorted, and Videos are always created.
