@@ -28,7 +28,7 @@ TripSort is a free website that sorts a big photo folder (up to 16,000 photos) i
 | Blur | Laplacian variance on a grayscale 256 px thumbnail (16 tiles, mean of the 3 sharpest), own code |
 | Storage | IndexedDB via `idb` |
 | Place names (Phase 7, opt-in) | OpenStreetMap Nominatim reverse geocoding with `fetch`, max 1 request/second, cached in IndexedDB |
-| Trip story (Phase 7, opt-in) | Google Gemini `gemini-4-hydrogen` REST `generateContent` with `fetch`; the user's own key lives only in localStorage |
+| Trip story (Phase 7, opt-in) | Google Gemini `gemini-4-hydrogen` REST `generateContent` with `fetch` (retries when busy, then falls back to `gemini-3.8-flash`); the user's own key lives only in localStorage |
 
 ## Files
 ```
