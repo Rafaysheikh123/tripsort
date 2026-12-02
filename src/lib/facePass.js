@@ -1,6 +1,7 @@
 // Face detection and DBSCAN person clustering pass (Phase 4).
 import { DEFAULT_FACE_EPS } from './cluster.js'
 import {
+  getAllFaceMeta,
   getAllFaces,
   getAllPeople,
   getAllPhotos,
@@ -9,7 +10,9 @@ import {
   putPhotos,
   replacePeople,
   setMeta,
+  updateFaceAssignments,
 } from './db.js'
+import { createEtaTracker } from './eta.js'
 import { getFileByPath } from './fs.js'
 import { placement } from './placement.js'
 
@@ -52,21 +55,6 @@ function callFaceWorker(type, payload, transfer = []) {
   })
 }
 
-function formatProgressText(done, total, elapsedMs) {
-  const countPart = `${done.toLocaleString()} / ${total.toLocaleString()}`
-  if (done === 0 || elapsedMs <= 0) {
-    return `${countPart} · estimating…`
-  }
-  const avgMsPerPhoto = elapsedMs / done
-  const remainingMs = avgMsPerPhoto * (total - done)
-  if (remainingMs < 60_000) {
-    const secs = Math.max(1, Math.round(remainingMs / 1000))
-    return `${countPart} · about ${secs} sec left`
-  }
-  const mins = Math.max(1, Math.round(remainingMs / 60_000))
-  return `${countPart} · about ${mins} min left`
-}
-
 export async function clusterStoredFaces(eps = DEFAULT_FACE_EPS, { signal } = {}) {
   const allFaces = await getAllFaces()
   if (signal?.aborted) return null
@@ -77,10 +65,7 @@ export async function clusterStoredFaces(eps = DEFAULT_FACE_EPS, { signal } = {}
   const workerFaces = []
   const transfer = []
   for (const face of autoFaces) {
-    const emb =
-      face.embedding instanceof Float32Array
-        ? new Float32Array(face.embedding)
-        : new Float32Array(face.embedding)
+    const emb = new Float32Array(face.embedding)
     transfer.push(emb.buffer)
     workerFaces.push({ faceId: face.faceId, embedding: emb })
   }
@@ -94,7 +79,7 @@ export async function clusterStoredFaces(eps = DEFAULT_FACE_EPS, { signal } = {}
 
   const sortedClusters = [...clusters].sort((a, b) => b.length - a.length)
   const people = []
-  const updatedFaces = []
+  const assignmentUpdates = []
 
   sortedClusters.forEach((faceIds, idx) => {
     const personId = `person-${idx + 1}`
@@ -102,8 +87,7 @@ export async function clusterStoredFaces(eps = DEFAULT_FACE_EPS, { signal } = {}
     for (const faceId of faceIds) {
       const f = faceById.get(faceId)
       if (!f) continue
-      f.personId = personId
-      updatedFaces.push(f)
+      assignmentUpdates.push({ faceId, personId })
       if ((f.score ?? 0) > (bestFace?.score ?? -1)) {
         bestFace = f
       }
@@ -117,13 +101,10 @@ export async function clusterStoredFaces(eps = DEFAULT_FACE_EPS, { signal } = {}
   })
 
   for (const faceId of noise) {
-    const f = faceById.get(faceId)
-    if (!f) continue
-    f.personId = null
-    updatedFaces.push(f)
+    assignmentUpdates.push({ faceId, personId: null })
   }
 
-  await putFaces(updatedFaces)
+  await updateFaceAssignments(assignmentUpdates)
   if (signal?.aborted) return null
   await replacePeople(people)
   if (signal?.aborted) return null
@@ -131,15 +112,16 @@ export async function clusterStoredFaces(eps = DEFAULT_FACE_EPS, { signal } = {}
   await setMeta('facesEdited', false)
   if (signal?.aborted) return null
 
+  const faceMeta = await getAllFaceMeta()
   return {
-    faces: allFaces,
+    faces: faceMeta,
     people,
     faceEps: eps,
     facesEdited: false,
   }
 }
 
-export function buildPeopleViewData(photos, faces, people) {
+export function buildPeopleViewData(photos, faceMeta, people) {
   const normalPhotoByPath = new Map()
   for (const photo of photos) {
     if (photo.status === 'scanned' && placement(photo) === 'normal') {
@@ -147,11 +129,10 @@ export function buildPeopleViewData(photos, faces, people) {
     }
   }
 
-  const faceById = new Map(faces.map((f) => [f.faceId, f]))
   const facesByPerson = new Map()
   const unknownFaces = []
 
-  for (const face of faces) {
+  for (const face of faceMeta) {
     if (face.personId == null) {
       if (normalPhotoByPath.has(face.path)) unknownFaces.push(face)
     } else {
@@ -164,7 +145,9 @@ export function buildPeopleViewData(photos, faces, people) {
     }
   }
 
-  const orderedPeople = [...people].sort((a, b) => b.faceCount - a.faceCount || a.name.localeCompare(b.name))
+  const orderedPeople = [...people].sort(
+    (a, b) => b.faceCount - a.faceCount || a.name.localeCompare(b.name),
+  )
 
   const cards = orderedPeople.map((person) => {
     const personFaces = facesByPerson.get(person.personId) || []
@@ -181,7 +164,6 @@ export function buildPeopleViewData(photos, faces, people) {
 
     return {
       person,
-      coverCrop: faceById.get(person.coverFaceId)?.crop || personFaces[0]?.crop || null,
       faces: personFaces,
       photos: groupPhotos,
     }
@@ -201,17 +183,20 @@ export function buildPeopleViewData(photos, faces, people) {
   return { cards, unknownPhotos, unknownFaceCount: unknownFaces.length }
 }
 
-export async function runFacePass(dirHandle, { onProgress, onBackend, signal } = {}) {
+export async function runFacePass(
+  dirHandle,
+  { onProgress, onBackend, shouldPause, signal } = {},
+) {
   const allPhotos = await getAllPhotos()
   if (signal?.aborted) return null
 
-  const eligible = allPhotos.filter(
+  const allCandidates = allPhotos.filter(
     (p) =>
       p.status === 'scanned' &&
       placement(p) === 'normal' &&
-      !EXCLUDED_SCENES.has(p.scene) &&
-      p.faceIds == null,
+      !EXCLUDED_SCENES.has(p.scene),
   )
+  const eligible = allCandidates.filter((p) => p.faceIds == null)
 
   const savedEps = await getMeta('faceEps')
   const eps = typeof savedEps === 'number' ? savedEps : DEFAULT_FACE_EPS
@@ -221,7 +206,7 @@ export async function runFacePass(dirHandle, { onProgress, onBackend, signal } =
     onProgress?.({
       stage: 'loading-model',
       done: 0,
-      total: eligible.length,
+      total: allCandidates.length,
       progressText: 'Loading Human face model…',
     })
 
@@ -229,19 +214,24 @@ export async function runFacePass(dirHandle, { onProgress, onBackend, signal } =
     onBackend?.(backend)
     if (signal?.aborted) return null
 
-    const total = eligible.length
+    const total = allCandidates.length
+    const alreadyDone = total - eligible.length
+    const eta = createEtaTracker(total)
+
     onProgress?.({
       stage: 'detecting',
-      done: 0,
+      done: alreadyDone,
       total,
-      progressText: formatProgressText(0, total, 0),
+      progressText: eta.format(alreadyDone),
     })
 
-    const startTime = performance.now()
-
-    for (let start = 0; start < total; start += BATCH_SIZE) {
+    for (let start = 0; start < eligible.length; start += BATCH_SIZE) {
       if (signal?.aborted) return null
+      if (shouldPause?.()) {
+        return { paused: true, faces: null, people: null, faceEps: eps, facesEdited: savedEdited }
+      }
 
+      const batchStart = performance.now()
       const batch = eligible.slice(start, start + BATCH_SIZE)
       const fileItems = (
         await Promise.all(
@@ -292,37 +282,41 @@ export async function runFacePass(dirHandle, { onProgress, onBackend, signal } =
       await putPhotos(updatedPhotos)
       if (signal?.aborted) return null
 
-      const done = start + batch.length
-      const elapsedMs = performance.now() - startTime
+      const done = alreadyDone + start + batch.length
+      const batchMs = performance.now() - batchStart
       onProgress?.({
         stage: 'detecting',
         done,
         total,
-        progressText: formatProgressText(done, total, elapsedMs),
+        progressText: eta.recordBatch(batch.length, batchMs, done),
       })
+
+      if (shouldPause?.()) {
+        return { paused: true, faces: null, people: null, faceEps: eps, facesEdited: savedEdited }
+      }
     }
   }
 
   if (signal?.aborted) return null
 
-  let faces
+  let faceMeta
   let people
   let facesEdited = savedEdited
 
   if (!savedEdited) {
     onProgress?.({
       stage: 'clustering',
-      done: eligible.length,
-      total: eligible.length,
+      done: allCandidates.length,
+      total: allCandidates.length,
       progressText: 'Grouping faces into people…',
     })
     const clustered = await clusterStoredFaces(eps, { signal })
     if (!clustered || signal?.aborted) return null
-    faces = clustered.faces
+    faceMeta = clustered.faces
     people = clustered.people
     facesEdited = clustered.facesEdited
   } else {
-    faces = await getAllFaces()
+    faceMeta = await getAllFaceMeta()
     people = await getAllPeople()
   }
 
@@ -330,7 +324,8 @@ export async function runFacePass(dirHandle, { onProgress, onBackend, signal } =
   if (signal?.aborted) return null
 
   return {
-    faces,
+    paused: false,
+    faces: faceMeta,
     people,
     faceEps: eps,
     facesEdited,

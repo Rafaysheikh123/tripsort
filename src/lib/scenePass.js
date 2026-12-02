@@ -8,8 +8,9 @@ import {
   putPhotos,
   setMeta,
 } from './db.js'
-import { SCENES, classify } from './scenes.js'
+import { createEtaTracker } from './eta.js'
 import { placement } from './placement.js'
+import { SCENES, classify } from './scenes.js'
 
 const BATCH_SIZE = 32
 
@@ -64,21 +65,6 @@ function callWorker(type, payload) {
   })
 }
 
-function formatProgressText(done, total, elapsedMs) {
-  const countPart = `${done.toLocaleString()} / ${total.toLocaleString()}`
-  if (done === 0 || elapsedMs <= 0) {
-    return `${countPart} · estimating…`
-  }
-  const avgMsPerPhoto = elapsedMs / done
-  const remainingMs = avgMsPerPhoto * (total - done)
-  if (remainingMs < 60_000) {
-    const secs = Math.max(1, Math.round(remainingMs / 1000))
-    return `${countPart} · about ${secs} sec left`
-  }
-  const mins = Math.max(1, Math.round(remainingMs / 60_000))
-  return `${countPart} · about ${mins} min left`
-}
-
 export function buildSceneGroups(photos) {
   const byScene = new Map()
   for (const photo of photos) {
@@ -113,7 +99,13 @@ export function buildSceneGroups(photos) {
   })
 }
 
-export async function runScenePass({ onProgress, onModelProgress, onDevice, signal } = {}) {
+export async function runScenePass({
+  onProgress,
+  onModelProgress,
+  onDevice,
+  shouldPause,
+  signal,
+} = {}) {
   const downloads = new Map()
 
   onProgressMessage = (info) => {
@@ -167,7 +159,7 @@ export async function runScenePass({ onProgress, onModelProgress, onDevice, sign
     const scannedPhotos = allPhotos.filter((p) => p.status === 'scanned')
     if (scannedPhotos.length === 0) {
       await setMeta('phaseDone', 2)
-      return { device: null, sceneGroups: [] }
+      return { paused: false, device: null, sceneGroups: [] }
     }
 
     onProgress?.({
@@ -183,7 +175,6 @@ export async function runScenePass({ onProgress, onModelProgress, onDevice, sign
     onDevice?.(activeDevice)
     if (signal?.aborted) return null
 
-    // Step (b) prompt embeddings prepared once per pass so step (a) can save scenes per batch.
     const promptEmbeds = await callWorker(
       'embedText',
       SCENES.map((s) => s.prompt),
@@ -194,18 +185,22 @@ export async function runScenePass({ onProgress, onModelProgress, onDevice, sign
     const toEmbed = scannedPhotos.filter((p) => !existingKeys.has(p.path))
 
     if (toEmbed.length > 0) {
-      const total = toEmbed.length
+      const total = scannedPhotos.length
+      const alreadyDone = total - toEmbed.length
+      const eta = createEtaTracker(total)
+
       onProgress?.({
         stage: 'embedding',
-        done: 0,
+        done: alreadyDone,
         total,
-        progressText: formatProgressText(0, total, 0),
+        progressText: eta.format(alreadyDone),
       })
 
-      const startTime = performance.now()
-
-      for (let start = 0; start < total; start += BATCH_SIZE) {
+      for (let start = 0; start < toEmbed.length; start += BATCH_SIZE) {
         if (signal?.aborted) return null
+        if (shouldPause?.()) {
+          return { paused: true, device: activeDevice, sceneGroups: null }
+        }
 
         const batch = toEmbed.slice(start, start + BATCH_SIZE)
         const batchStart = performance.now()
@@ -249,14 +244,18 @@ export async function runScenePass({ onProgress, onModelProgress, onDevice, sign
           if (signal?.aborted) return null
         }
 
-        const done = start + batch.length
-        const elapsedMs = performance.now() - startTime
+        const done = alreadyDone + start + batch.length
+        const batchMs = performance.now() - batchStart
         onProgress?.({
           stage: 'embedding',
           done,
           total,
-          progressText: formatProgressText(done, total, elapsedMs),
+          progressText: eta.recordBatch(batch.length, batchMs, done),
         })
+
+        if (shouldPause?.()) {
+          return { paused: true, device: activeDevice, sceneGroups: null }
+        }
       }
     }
 
@@ -269,7 +268,6 @@ export async function runScenePass({ onProgress, onModelProgress, onDevice, sign
       progressText: 'Classifying scenes…',
     })
 
-    // Classify every stored embedding so editing scenes.js relabels without re-running CLIP.
     const storedEmbeddings = await getAllEmbeddings()
     if (signal?.aborted) return null
 
@@ -290,6 +288,7 @@ export async function runScenePass({ onProgress, onModelProgress, onDevice, sign
     if (signal?.aborted) return null
 
     return {
+      paused: false,
       device: activeDevice,
       sceneGroups: buildSceneGroups(scannedPhotos),
     }

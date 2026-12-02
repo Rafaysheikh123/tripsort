@@ -1,8 +1,13 @@
-// Cards for each person found, with rename, merge, face removal, and strictness slider.
+// Cards for each person found, loading face crops lazily from IndexedDB.
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { getFaceCropsByIds } from '../lib/db.js'
 import GroupView from './GroupView.jsx'
 
-function useCropUrls(blobsById) {
+const MAX_EXPANDED_THUMBS = 300
+const INITIAL_EXPANDED_BUDGET = 240
+const DEFAULT_GROUP_SHOWN = 60
+
+function useCropUrls(faceIds) {
   const [urls, setUrls] = useState({})
   const urlMapRef = useRef(new Map())
 
@@ -17,24 +22,43 @@ function useCropUrls(blobsById) {
   }, [])
 
   useEffect(() => {
+    let cancelled = false
     const map = urlMapRef.current
-    const activeIds = new Set(blobsById.keys())
+    const activeIds = new Set(faceIds)
 
+    let changed = false
     for (const [id, url] of map.entries()) {
       if (!activeIds.has(id)) {
         URL.revokeObjectURL(url)
         map.delete(id)
+        changed = true
       }
     }
-
-    for (const [id, blob] of blobsById.entries()) {
-      if (blob && !map.has(id)) {
-        map.set(id, URL.createObjectURL(blob))
-      }
+    if (changed) {
+      setUrls(Object.fromEntries(map.entries()))
     }
 
-    setUrls(Object.fromEntries(map.entries()))
-  }, [blobsById])
+    const missing = faceIds.filter((id) => id && !map.has(id))
+    if (missing.length === 0) return
+
+    getFaceCropsByIds(missing).then((crops) => {
+      if (cancelled) return
+      let added = false
+      for (const [id, blob] of crops.entries()) {
+        if (!map.has(id) && activeIds.has(id)) {
+          map.set(id, URL.createObjectURL(blob))
+          added = true
+        }
+      }
+      if (added) {
+        setUrls(Object.fromEntries(map.entries()))
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [faceIds])
 
   return urls
 }
@@ -55,26 +79,73 @@ export default function PeopleCards({
   const [draftName, setDraftName] = useState('')
   const [openPersonId, setOpenPersonId] = useState(null)
 
+  const photoGroups = useMemo(() => {
+    const list = cards
+      .filter((card) => card.photos.length > 0)
+      .map((card) => ({
+        key: card.person.personId,
+        title: card.person.name,
+        photos: card.photos,
+      }))
+    if (unknownPhotos.length > 0) {
+      list.push({ key: 'unknown', title: 'Unknown', photos: unknownPhotos })
+    }
+    return list
+  }, [cards, unknownPhotos])
+
+  const [expandedOrder, setExpandedOrder] = useState(() => {
+    const initial = []
+    let budget = 0
+    for (const g of photoGroups) {
+      const cost = Math.min(DEFAULT_GROUP_SHOWN, g.photos.length)
+      if (initial.length === 0 || budget + cost <= INITIAL_EXPANDED_BUDGET) {
+        initial.push(g.key)
+        budget += cost
+      }
+    }
+    return initial
+  })
+
+  const expandedSet = useMemo(() => new Set(expandedOrder), [expandedOrder])
+
+  function handleToggleGroup(groupKey) {
+    setExpandedOrder((prev) => {
+      if (prev.includes(groupKey)) {
+        return prev.filter((k) => k !== groupKey)
+      }
+      const groupByKey = new Map(photoGroups.map((g) => [g.key, g]))
+      const targetCost = Math.min(DEFAULT_GROUP_SHOWN, groupByKey.get(groupKey)?.photos.length ?? 0)
+      const next = [...prev]
+      const costOf = (keys) =>
+        keys.reduce(
+          (sum, k) => sum + Math.min(DEFAULT_GROUP_SHOWN, groupByKey.get(k)?.photos.length ?? 0),
+          0,
+        )
+      while (next.length > 0 && costOf(next) + targetCost > MAX_EXPANDED_THUMBS) {
+        next.shift()
+      }
+      next.push(groupKey)
+      return next
+    })
+  }
+
   const openCard = cards.find((c) => c.person.personId === openPersonId) || null
 
-  const cropBlobs = useMemo(() => {
-    const map = new Map()
+  const neededFaceIds = useMemo(() => {
+    const ids = []
     for (const card of cards) {
-      if (card.coverCrop) {
-        map.set(`cover:${card.person.personId}`, card.coverCrop)
-      }
+      const coverId = card.person.coverFaceId || card.faces[0]?.faceId
+      if (coverId) ids.push(coverId)
     }
     if (openCard) {
-      for (const face of openCard.faces) {
-        if (face.crop) {
-          map.set(`face:${face.faceId}`, face.crop)
-        }
+      for (const face of openCard.faces.slice(0, 120)) {
+        ids.push(face.faceId)
       }
     }
-    return map
+    return [...new Set(ids)]
   }, [cards, openCard])
 
-  const cropUrls = useCropUrls(cropBlobs)
+  const cropUrls = useCropUrls(neededFaceIds)
 
   function toggleSelect(personId) {
     setSelectedIds((prev) => {
@@ -166,10 +237,11 @@ export default function PeopleCards({
         <>
           {cards.length > 0 && (
             <div className="people-grid">
-              {cards.map(({ person, photos }) => {
+              {cards.map(({ person, faces, photos }) => {
                 const isSelected = selectedIds.has(person.personId)
                 const isOpen = openPersonId === person.personId
-                const coverUrl = cropUrls[`cover:${person.personId}`]
+                const coverId = person.coverFaceId || faces[0]?.faceId
+                const coverUrl = coverId ? cropUrls[coverId] : null
                 return (
                   <article
                     key={person.personId}
@@ -272,8 +344,8 @@ export default function PeopleCards({
                 </button>
               </div>
               <div className="face-crops-grid">
-                {openCard.faces.map((face) => {
-                  const faceUrl = cropUrls[`face:${face.faceId}`]
+                {openCard.faces.slice(0, 120).map((face) => {
+                  const faceUrl = cropUrls[face.faceId]
                   return (
                     <button
                       key={face.faceId}
@@ -296,18 +368,15 @@ export default function PeopleCards({
           )}
 
           <div className="days-list">
-            {cards
-              .filter((card) => card.photos.length > 0)
-              .map((card) => (
-                <GroupView
-                  key={card.person.personId}
-                  title={card.person.name}
-                  photos={card.photos}
-                />
-              ))}
-            {unknownPhotos.length > 0 && (
-              <GroupView key="unknown" title="Unknown" photos={unknownPhotos} />
-            )}
+            {photoGroups.map((group) => (
+              <GroupView
+                key={group.key}
+                title={group.title}
+                photos={group.photos}
+                expanded={expandedSet.has(group.key)}
+                onToggle={() => handleToggleGroup(group.key)}
+              />
+            ))}
           </div>
         </>
       )}

@@ -1,5 +1,6 @@
 // Blur scoring and exact/near-duplicate detection (Phase 3).
 import { getAllEmbeddings, getAllPhotos, getMeta, getThumb, putPhotos, setMeta } from './db.js'
+import { createEtaTracker } from './eta.js'
 import { getFileByPath } from './fs.js'
 import { placement } from './placement.js'
 
@@ -130,7 +131,7 @@ export function buildBlurryPhotos(photos) {
     .sort((a, b) => (a.sharpness ?? 0) - (b.sharpness ?? 0) || a.path.localeCompare(b.path))
 }
 
-export async function runQualityPass(dirHandle, { onProgress, signal } = {}) {
+export async function runQualityPass(dirHandle, { onProgress, shouldPause, signal } = {}) {
   const allPhotos = await getAllPhotos()
   if (signal?.aborted) return null
 
@@ -138,6 +139,7 @@ export async function runQualityPass(dirHandle, { onProgress, signal } = {}) {
   if (scannedPhotos.length === 0) {
     await setMeta('phaseDone', 3)
     return {
+      paused: false,
       blurThreshold: DEFAULT_BLUR_THRESHOLD,
       scannedPhotos: [],
       dupGroups: [],
@@ -152,16 +154,24 @@ export async function runQualityPass(dirHandle, { onProgress, signal } = {}) {
   // 1. Laplacian variance sharpness in batches of 32.
   const toScore = scannedPhotos.filter((p) => p.sharpness == null)
   if (toScore.length > 0) {
-    const total = toScore.length
+    const total = scannedPhotos.length
+    const alreadyDone = total - toScore.length
+    const eta = createEtaTracker(total)
+
     onProgress?.({
       stage: 'blur',
-      done: 0,
+      done: alreadyDone,
       total,
-      progressText: `0 / ${total.toLocaleString()} · scoring sharpness…`,
+      progressText: eta.format(alreadyDone),
     })
 
-    for (let start = 0; start < total; start += BATCH_SIZE) {
+    for (let start = 0; start < toScore.length; start += BATCH_SIZE) {
       if (signal?.aborted) return null
+      if (shouldPause?.()) {
+        return { paused: true, blurThreshold: threshold, scannedPhotos, dupGroups: null, blurryPhotos: null }
+      }
+
+      const batchStart = performance.now()
       const batch = toScore.slice(start, start + BATCH_SIZE)
 
       const items = (
@@ -192,13 +202,18 @@ export async function runQualityPass(dirHandle, { onProgress, signal } = {}) {
         if (signal?.aborted) return null
       }
 
-      const done = start + batch.length
+      const done = alreadyDone + start + batch.length
+      const batchMs = performance.now() - batchStart
       onProgress?.({
         stage: 'blur',
         done,
         total,
-        progressText: `${done.toLocaleString()} / ${total.toLocaleString()} · scoring sharpness…`,
+        progressText: eta.recordBatch(batch.length, batchMs, done),
       })
+
+      if (shouldPause?.()) {
+        return { paused: true, blurThreshold: threshold, scannedPhotos, dupGroups: null, blurryPhotos: null }
+      }
     }
   }
 
@@ -335,6 +350,7 @@ export async function runQualityPass(dirHandle, { onProgress, signal } = {}) {
   if (signal?.aborted) return null
 
   return {
+    paused: false,
     blurThreshold: threshold,
     scannedPhotos: sorted,
     dupGroups: buildDupGroups(sorted),

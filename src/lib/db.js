@@ -142,6 +142,54 @@ export async function getAllFaces() {
   return db.getAll('faces')
 }
 
+export async function getAllFaceMeta() {
+  const db = await getDB()
+  const tx = db.transaction('faces', 'readonly')
+  const meta = []
+  let cursor = await tx.store.openCursor()
+  while (cursor) {
+    const f = cursor.value
+    meta.push({
+      faceId: f.faceId,
+      path: f.path,
+      box: f.box,
+      score: f.score,
+      personId: f.personId,
+      manual: Boolean(f.manual),
+    })
+    cursor = await cursor.continue()
+  }
+  return meta
+}
+
+export async function getFaceCropsByIds(faceIds) {
+  if (!faceIds.length) return new Map()
+  const db = await getDB()
+  const tx = db.transaction('faces', 'readonly')
+  const crops = new Map()
+  await Promise.all(
+    faceIds.map(async (faceId) => {
+      const f = await tx.store.get(faceId)
+      if (f?.crop) crops.set(faceId, f.crop)
+    }),
+  )
+  return crops
+}
+
+export async function updateFaceAssignments(updates) {
+  if (!updates.length) return
+  const db = await getDB()
+  const tx = db.transaction('faces', 'readwrite')
+  for (const { faceId, personId, manual } of updates) {
+    const existing = await tx.store.get(faceId)
+    if (!existing) continue
+    existing.personId = personId
+    if (manual !== undefined) existing.manual = manual
+    tx.store.put(existing)
+  }
+  await tx.done
+}
+
 export async function putPeople(people) {
   if (!people.length) return
   const db = await getDB()
@@ -165,4 +213,31 @@ export async function replacePeople(people) {
 export async function getAllPeople() {
   const db = await getDB()
   return db.getAll('people')
+}
+
+export async function deletePhotoData(paths, { includePhotoAndThumb = true } = {}) {
+  if (!paths.length) return 0
+  const db = await getDB()
+  const tx = db.transaction(['photos', 'thumbs', 'embeddings', 'faces'], 'readwrite')
+  const photosStore = tx.objectStore('photos')
+  const thumbsStore = tx.objectStore('thumbs')
+  const embeddingsStore = tx.objectStore('embeddings')
+  const facesStore = tx.objectStore('faces')
+  const facePathIndex = facesStore.index('path')
+
+  let deletedFaces = 0
+  for (const path of paths) {
+    if (includePhotoAndThumb) {
+      photosStore.delete(path)
+      thumbsStore.delete(path)
+    }
+    embeddingsStore.delete(path)
+    const faceKeys = await facePathIndex.getAllKeys(path)
+    for (const faceId of faceKeys) {
+      facesStore.delete(faceId)
+      deletedFaces += 1
+    }
+  }
+  await tx.done
+  return deletedFaces
 }

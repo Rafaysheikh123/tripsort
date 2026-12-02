@@ -1,16 +1,25 @@
-// One group (day, scene, duplicates, blurry) of photos.
+// One group (day, scene, person) of photos with lazy object URLs and bounded DOM size.
 import { useEffect, useRef, useState } from 'react'
 import { getThumb } from '../lib/db.js'
 
 const PAGE_SIZE = 60
+const MAX_GROUP_THUMBS = 240
 
-export default function GroupView({ title, photos }) {
-  const [expanded, setExpanded] = useState(true)
+export default function GroupView({
+  title,
+  photos,
+  expanded: controlledExpanded,
+  onToggle,
+}) {
+  const [internalExpanded, setInternalExpanded] = useState(true)
+  const expanded = controlledExpanded !== undefined ? controlledExpanded : internalExpanded
+
+  const [windowStart, setWindowStart] = useState(0)
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [urls, setUrls] = useState({})
   const urlsRef = useRef(new Map())
 
-  function revokeGroupUrls() {
+  function revokeAll() {
     for (const url of urlsRef.current.values()) {
       URL.revokeObjectURL(url)
     }
@@ -18,15 +27,46 @@ export default function GroupView({ title, photos }) {
   }
 
   useEffect(() => {
-    return () => revokeGroupUrls()
+    const map = urlsRef.current
+    return () => {
+      for (const url of map.values()) {
+        URL.revokeObjectURL(url)
+      }
+      map.clear()
+    }
   }, [])
 
-  useEffect(() => {
-    if (!expanded) return
-    let cancelled = false
+  const effectiveStart = windowStart >= photos.length ? 0 : windowStart
+  const shownPhotos = expanded
+    ? photos.slice(effectiveStart, effectiveStart + visibleCount)
+    : []
 
-    const shown = photos.slice(0, visibleCount)
-    const missing = shown.filter((photo) => !urlsRef.current.has(photo.path))
+  useEffect(() => {
+    if (!expanded) {
+      if (urlsRef.current.size > 0) {
+        revokeAll()
+        setUrls({})
+      }
+      return
+    }
+
+    let cancelled = false
+    const shownSet = new Set(shownPhotos.map((p) => p.path))
+
+    // Revoke any URLs that scrolled/paged out of the visible window.
+    let revokedAny = false
+    for (const [path, url] of urlsRef.current.entries()) {
+      if (!shownSet.has(path)) {
+        URL.revokeObjectURL(url)
+        urlsRef.current.delete(path)
+        revokedAny = true
+      }
+    }
+    if (revokedAny) {
+      setUrls(Object.fromEntries(urlsRef.current.entries()))
+    }
+
+    const missing = shownPhotos.filter((photo) => !urlsRef.current.has(photo.path))
     if (missing.length === 0) return
 
     async function loadThumbs() {
@@ -62,21 +102,38 @@ export default function GroupView({ title, photos }) {
     return () => {
       cancelled = true
     }
-  }, [expanded, visibleCount, photos])
+  }, [expanded, effectiveStart, visibleCount, photos]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleToggle() {
     if (expanded) {
-      revokeGroupUrls()
+      revokeAll()
       setUrls({})
-      setExpanded(false)
+    }
+    if (onToggle) {
+      onToggle()
     } else {
-      setExpanded(true)
+      setInternalExpanded((v) => !v)
     }
   }
 
-  const shownPhotos = expanded ? photos.slice(0, visibleCount) : []
-  const remaining = photos.length - shownPhotos.length
+  const endIndex = effectiveStart + shownPhotos.length
+  const remaining = photos.length - endIndex
+  const canGrowWindow = visibleCount < MAX_GROUP_THUMBS && remaining > 0
   const nextStep = Math.min(PAGE_SIZE, remaining)
+
+  function handleShowMore() {
+    if (visibleCount + PAGE_SIZE <= MAX_GROUP_THUMBS) {
+      setVisibleCount((c) => c + PAGE_SIZE)
+    } else {
+      setWindowStart((s) => s + visibleCount)
+      setVisibleCount(PAGE_SIZE)
+    }
+  }
+
+  function handlePrevPage() {
+    setWindowStart((s) => Math.max(0, s - PAGE_SIZE))
+    setVisibleCount(PAGE_SIZE)
+  }
 
   return (
     <section className="day-group">
@@ -92,7 +149,9 @@ export default function GroupView({ title, photos }) {
           </span>
           <span className="day-title">{title}</span>
           <span className="day-count">
-            {photos.length.toLocaleString()} {photos.length === 1 ? 'photo' : 'photos'}
+            {effectiveStart > 0 && expanded
+              ? `Showing ${effectiveStart + 1}–${endIndex} of ${photos.length.toLocaleString()}`
+              : `${photos.length.toLocaleString()} ${photos.length === 1 ? 'photo' : 'photos'}`}
           </span>
         </button>
       </header>
@@ -109,15 +168,18 @@ export default function GroupView({ title, photos }) {
               </figure>
             ))}
           </div>
-          {remaining > 0 && (
+          {(effectiveStart > 0 || remaining > 0) && (
             <div className="show-more-wrap">
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
-              >
-                Show more (+{nextStep})
-              </button>
+              {effectiveStart > 0 && (
+                <button type="button" className="secondary-btn" onClick={handlePrevPage}>
+                  ← Previous {PAGE_SIZE}
+                </button>
+              )}
+              {remaining > 0 && (
+                <button type="button" className="secondary-btn" onClick={handleShowMore}>
+                  {canGrowWindow ? `Show more (+${nextStep})` : `Next ${nextStep} →`}
+                </button>
+              )}
             </div>
           )}
         </>

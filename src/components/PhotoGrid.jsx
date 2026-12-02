@@ -1,12 +1,16 @@
 // Grid of photo thumbnails with By Day, By Scene, By Person, Duplicates, and Blurry tabs.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { dayLabel } from '../lib/days.js'
 import { getThumb } from '../lib/db.js'
 import GroupView from './GroupView.jsx'
 import PeopleCards from './PeopleCards.jsx'
 
 const BLURRY_PAGE_SIZE = 60
-const DUP_GROUP_PAGE_SIZE = 20
+const MAX_BLURRY_WINDOW = 240
+const MAX_DUP_PAGE_THUMBS = 300
+const MAX_EXPANDED_THUMBS = 300
+const INITIAL_EXPANDED_BUDGET = 240
+const DEFAULT_GROUP_SHOWN = 60
 
 function deviceLabel(device) {
   if (device === 'webgpu') return 'Running on GPU (WebGPU)'
@@ -30,7 +34,22 @@ function useThumbUrls(photos) {
 
   useEffect(() => {
     let cancelled = false
-    const missing = photos.filter((photo) => !urlsRef.current.has(photo.path))
+    const map = urlsRef.current
+    const shownSet = new Set(photos.map((p) => p.path))
+
+    let revokedAny = false
+    for (const [path, url] of map.entries()) {
+      if (!shownSet.has(path)) {
+        URL.revokeObjectURL(url)
+        map.delete(path)
+        revokedAny = true
+      }
+    }
+    if (revokedAny) {
+      setUrls(Object.fromEntries(map.entries()))
+    }
+
+    const missing = photos.filter((photo) => !map.has(photo.path))
     if (missing.length === 0) return
 
     async function load() {
@@ -39,9 +58,9 @@ function useThumbUrls(photos) {
         if (cancelled) break
         const blob = await getThumb(photo.path)
         if (cancelled) break
-        if (blob && !urlsRef.current.has(photo.path)) {
+        if (blob && !map.has(photo.path) && shownSet.has(photo.path)) {
           const url = URL.createObjectURL(blob)
-          urlsRef.current.set(photo.path, url)
+          map.set(photo.path, url)
           batch.push([photo.path, url])
         }
         if (batch.length >= 15) {
@@ -71,17 +90,95 @@ function useThumbUrls(photos) {
   return urls
 }
 
+function BudgetedGroupList({ groups, getKey, getTitle }) {
+  const [expandedOrder, setExpandedOrder] = useState(() => {
+    const initial = []
+    let budget = 0
+    for (const g of groups) {
+      const cost = Math.min(DEFAULT_GROUP_SHOWN, g.photos.length)
+      if (initial.length === 0 || budget + cost <= INITIAL_EXPANDED_BUDGET) {
+        initial.push(getKey(g))
+        budget += cost
+      }
+    }
+    return initial
+  })
+
+  const expandedSet = useMemo(() => new Set(expandedOrder), [expandedOrder])
+
+  function handleToggle(key) {
+    setExpandedOrder((prev) => {
+      if (prev.includes(key)) {
+        return prev.filter((k) => k !== key)
+      }
+      const byKey = new Map(groups.map((g) => [getKey(g), g]))
+      const targetCost = Math.min(DEFAULT_GROUP_SHOWN, byKey.get(key)?.photos.length ?? 0)
+      const next = [...prev]
+      const costOf = (keys) =>
+        keys.reduce(
+          (sum, k) => sum + Math.min(DEFAULT_GROUP_SHOWN, byKey.get(k)?.photos.length ?? 0),
+          0,
+        )
+      while (next.length > 0 && costOf(next) + targetCost > MAX_EXPANDED_THUMBS) {
+        next.shift()
+      }
+      next.push(key)
+      return next
+    })
+  }
+
+  return (
+    <div className="days-list">
+      {groups.map((group) => {
+        const key = getKey(group)
+        return (
+          <GroupView
+            key={key}
+            title={getTitle(group)}
+            photos={group.photos}
+            expanded={expandedSet.has(key)}
+            onToggle={() => handleToggle(key)}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
 function DuplicatesView({ dupGroups, onToggleKeep }) {
-  const [visibleGroups, setVisibleGroups] = useState(DUP_GROUP_PAGE_SIZE)
-  const shownGroups = dupGroups.slice(0, visibleGroups)
-  const shownPhotos = shownGroups.flatMap((g) => g.photos)
+  const [pageStart, setPageStart] = useState(0)
+
+  const pageEnd = useMemo(() => {
+    let thumbs = 0
+    let idx = pageStart
+    while (idx < dupGroups.length) {
+      const count = dupGroups[idx].photos.length
+      if (idx > pageStart && thumbs + count > MAX_DUP_PAGE_THUMBS) break
+      thumbs += count
+      idx += 1
+    }
+    return idx
+  }, [dupGroups, pageStart])
+
+  const shownGroups = dupGroups.slice(pageStart, pageEnd)
+  const shownPhotos = useMemo(() => shownGroups.flatMap((g) => g.photos), [shownGroups])
   const urls = useThumbUrls(shownPhotos)
 
   if (dupGroups.length === 0) {
     return <p className="empty-state">No exact or near-duplicate photos found.</p>
   }
 
-  const remaining = dupGroups.length - shownGroups.length
+  function handlePrev() {
+    let thumbs = 0
+    let idx = pageStart
+    while (idx > 0) {
+      const count = dupGroups[idx - 1].photos.length
+      if (idx < pageStart && thumbs + count > MAX_DUP_PAGE_THUMBS) break
+      thumbs += count
+      idx -= 1
+    }
+    setPageStart(idx)
+  }
 
   return (
     <div className="dup-list">
@@ -115,15 +212,22 @@ function DuplicatesView({ dupGroups, onToggleKeep }) {
           </div>
         </section>
       ))}
-      {remaining > 0 && (
+      {(pageStart > 0 || pageEnd < dupGroups.length) && (
         <div className="show-more-wrap">
-          <button
-            type="button"
-            className="secondary-btn"
-            onClick={() => setVisibleGroups((c) => c + DUP_GROUP_PAGE_SIZE)}
-          >
-            Show more (+{Math.min(DUP_GROUP_PAGE_SIZE, remaining)} groups)
-          </button>
+          {pageStart > 0 && (
+            <button type="button" className="secondary-btn" onClick={handlePrev}>
+              ← Previous groups
+            </button>
+          )}
+          {pageEnd < dupGroups.length && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setPageStart(pageEnd)}
+            >
+              Next groups ({dupGroups.length - pageEnd} left) →
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -131,10 +235,34 @@ function DuplicatesView({ dupGroups, onToggleKeep }) {
 }
 
 function BlurryView({ blurryPhotos, blurThreshold, onThresholdChange, onToggleKeep }) {
+  const [windowStart, setWindowStart] = useState(0)
   const [visibleCount, setVisibleCount] = useState(BLURRY_PAGE_SIZE)
-  const shownPhotos = blurryPhotos.slice(0, visibleCount)
+
+  const effectiveStart = windowStart >= blurryPhotos.length ? 0 : windowStart
+  const shownPhotos = useMemo(
+    () => blurryPhotos.slice(effectiveStart, effectiveStart + visibleCount),
+    [blurryPhotos, effectiveStart, visibleCount],
+  )
   const urls = useThumbUrls(shownPhotos)
-  const remaining = blurryPhotos.length - shownPhotos.length
+
+  const endIndex = effectiveStart + shownPhotos.length
+  const remaining = blurryPhotos.length - endIndex
+  const canGrow = visibleCount < MAX_BLURRY_WINDOW && remaining > 0
+  const nextStep = Math.min(BLURRY_PAGE_SIZE, remaining)
+
+  function handleShowMore() {
+    if (visibleCount + BLURRY_PAGE_SIZE <= MAX_BLURRY_WINDOW) {
+      setVisibleCount((c) => c + BLURRY_PAGE_SIZE)
+    } else {
+      setWindowStart((s) => s + visibleCount)
+      setVisibleCount(BLURRY_PAGE_SIZE)
+    }
+  }
+
+  function handlePrev() {
+    setWindowStart((s) => Math.max(0, s - BLURRY_PAGE_SIZE))
+    setVisibleCount(BLURRY_PAGE_SIZE)
+  }
 
   return (
     <div className="blur-view">
@@ -180,15 +308,18 @@ function BlurryView({ blurryPhotos, blurThreshold, onThresholdChange, onToggleKe
               </button>
             ))}
           </div>
-          {remaining > 0 && (
+          {(effectiveStart > 0 || remaining > 0) && (
             <div className="show-more-wrap">
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => setVisibleCount((c) => c + BLURRY_PAGE_SIZE)}
-              >
-                Show more (+{Math.min(BLURRY_PAGE_SIZE, remaining)})
-              </button>
+              {effectiveStart > 0 && (
+                <button type="button" className="secondary-btn" onClick={handlePrev}>
+                  ← Previous {BLURRY_PAGE_SIZE}
+                </button>
+              )}
+              {remaining > 0 && (
+                <button type="button" className="secondary-btn" onClick={handleShowMore}>
+                  {canGrow ? `Show more (+${nextStep})` : `Next ${nextStep} →`}
+                </button>
+              )}
             </div>
           )}
         </>
@@ -214,7 +345,10 @@ export default function PhotoGrid({
   faceProgress,
   clipDevice,
   faceBackend,
-  sceneError,
+  isPaused,
+  isPausing,
+  canResume,
+  failedPass,
   onBlurThresholdChange,
   onFaceEpsChange,
   onRegroupFaces,
@@ -223,11 +357,17 @@ export default function PhotoGrid({
   onNotThisPerson,
   onToggleDupKeep,
   onToggleBlurryKeep,
+  onPause,
+  onResume,
+  onRetryPass,
   onOpenReview,
   onStartOver,
 }) {
   const [activeTab, setActiveTab] = useState('day')
   const badge = deviceLabel(clipDevice)
+  const isCpuClip = clipDevice === 'wasm'
+  const isCpuFace = faceBackend === 'cpu' || faceBackend === 'wasm'
+
   const scenePct =
     sceneProgress && sceneProgress.total > 0
       ? Math.min(100, Math.round((sceneProgress.done / sceneProgress.total) * 100))
@@ -251,6 +391,8 @@ export default function PhotoGrid({
     : null
   const blurryCount = blurryPhotos ? blurryPhotos.length : null
 
+  const activePass = sceneProgress || qualityProgress || faceProgress
+
   return (
     <section className="results-screen">
       <div className="results-topbar">
@@ -268,6 +410,16 @@ export default function PhotoGrid({
           </p>
         </div>
         <div className="review-actions-top">
+          {activePass && !isPaused && (
+            <button type="button" className="secondary-btn" onClick={onPause} disabled={isPausing}>
+              {isPausing ? 'Pausing…' : 'Pause'}
+            </button>
+          )}
+          {isPaused && canResume && (
+            <button type="button" onClick={onResume}>
+              Resume
+            </button>
+          )}
           <button type="button" onClick={onOpenReview}>
             Review &amp; Create folders
           </button>
@@ -292,18 +444,23 @@ export default function PhotoGrid({
       {sceneProgress && (
         <div className="pass-banner">
           <div className="pass-banner-head">
-            <span>Tagging scenes</span>
-            <span className="progress-text">{sceneProgress.progressText}</span>
+            <span>Tagging scenes{isPaused ? ' (paused)' : ''}</span>
+            <span className="progress-text">
+              {sceneProgress.progressText}
+              {isCpuClip && ' · Running on CPU — this will be slower'}
+            </span>
           </div>
           <div className="progress-track">
             <div
               className={
-                sceneProgress.stage === 'loading-model' || sceneProgress.stage === 'labeling'
+                !isPaused &&
+                (sceneProgress.stage === 'loading-model' || sceneProgress.stage === 'labeling')
                   ? 'progress-fill indeterminate'
                   : 'progress-fill'
               }
               style={
-                sceneProgress.stage === 'loading-model' || sceneProgress.stage === 'labeling'
+                !isPaused &&
+                (sceneProgress.stage === 'loading-model' || sceneProgress.stage === 'labeling')
                   ? undefined
                   : { width: `${scenePct}%` }
               }
@@ -315,17 +472,17 @@ export default function PhotoGrid({
       {qualityProgress && (
         <div className="pass-banner">
           <div className="pass-banner-head">
-            <span>Checking blur &amp; duplicates</span>
+            <span>Checking blur &amp; duplicates{isPaused ? ' (paused)' : ''}</span>
             <span className="progress-text">{qualityProgress.progressText}</span>
           </div>
           <div className="progress-track">
             <div
               className={
-                qualityProgress.stage === 'duplicates'
+                !isPaused && qualityProgress.stage === 'duplicates'
                   ? 'progress-fill indeterminate'
                   : 'progress-fill'
               }
-              style={qualityProgress.stage === 'duplicates' ? undefined : { width: `${qualityPct}%` }}
+              style={!isPaused && qualityProgress.stage === 'duplicates' ? undefined : { width: `${qualityPct}%` }}
             />
           </div>
         </div>
@@ -334,18 +491,23 @@ export default function PhotoGrid({
       {faceProgress && (
         <div className="pass-banner">
           <div className="pass-banner-head">
-            <span>Finding faces &amp; grouping people</span>
-            <span className="progress-text">{faceProgress.progressText}</span>
+            <span>Finding faces &amp; grouping people{isPaused ? ' (paused)' : ''}</span>
+            <span className="progress-text">
+              {faceProgress.progressText}
+              {isCpuFace && ' · Running on CPU — this will be slower'}
+            </span>
           </div>
           <div className="progress-track">
             <div
               className={
-                faceProgress.stage === 'loading-model' || faceProgress.stage === 'clustering'
+                !isPaused &&
+                (faceProgress.stage === 'loading-model' || faceProgress.stage === 'clustering')
                   ? 'progress-fill indeterminate'
                   : 'progress-fill'
               }
               style={
-                faceProgress.stage === 'loading-model' || faceProgress.stage === 'clustering'
+                !isPaused &&
+                (faceProgress.stage === 'loading-model' || faceProgress.stage === 'clustering')
                   ? undefined
                   : { width: `${facePct}%` }
               }
@@ -354,7 +516,18 @@ export default function PhotoGrid({
         </div>
       )}
 
-      {sceneError && <p className="warning error-banner">{sceneError}</p>}
+      {failedPass && (
+        <div className="warning error-banner pass-error-row">
+          <span>
+            <strong>{failedPass.passName} pass failed:</strong> {failedPass.message}
+          </span>
+          {canResume && (
+            <button type="button" className="secondary-btn" onClick={onRetryPass}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
 
       {groups.length === 0 ? (
         <p className="empty-state">
@@ -411,27 +584,23 @@ export default function PhotoGrid({
           </div>
 
           {activeTab === 'day' && (
-            <div className="days-list">
-              {groups.map((group) => (
-                <GroupView
-                  key={group.dateKey}
-                  title={dayLabel(group.day, group.date)}
-                  photos={group.photos}
-                />
-              ))}
-            </div>
+            <BudgetedGroupList
+              groups={groups}
+              getKey={(g) => g.dateKey}
+              getTitle={(g) => dayLabel(g.day, g.date)}
+            />
           )}
 
           {activeTab === 'scene' && (
-            <div className="days-list">
-              {sceneGroups ? (
-                sceneGroups.map((group) => (
-                  <GroupView key={group.key} title={group.title} photos={group.photos} />
-                ))
-              ) : (
-                <p className="empty-state">Tagging scenes with CLIP… groups will appear here shortly.</p>
-              )}
-            </div>
+            sceneGroups ? (
+              <BudgetedGroupList
+                groups={sceneGroups}
+                getKey={(g) => g.key}
+                getTitle={(g) => g.title}
+              />
+            ) : (
+              <p className="empty-state">Tagging scenes with CLIP… groups will appear here shortly.</p>
+            )
           )}
 
           {activeTab === 'person' && (

@@ -9,26 +9,22 @@ import { DEFAULT_FACE_EPS } from './lib/cluster.js'
 import { buildDayGroups } from './lib/days.js'
 import {
   clearAll,
-  getAllFaces,
-  getAllPeople,
-  getAllPhotos,
-  getMeta,
-  putFaces,
   putPeople,
   putPhotos,
   replacePeople,
   setMeta,
+  updateFaceAssignments,
 } from './lib/db.js'
-import { buildPeopleViewData, clusterStoredFaces, runFacePass } from './lib/facePass.js'
+import { buildPeopleViewData, clusterStoredFaces } from './lib/facePass.js'
+import { ensureReadWritePermission } from './lib/fs.js'
+import { loadSavedState, runPipeline } from './lib/pipeline.js'
 import {
   DEFAULT_BLUR_THRESHOLD,
   applyBlurThreshold,
   buildBlurryPhotos,
   buildDupGroups,
-  runQualityPass,
 } from './lib/qualityPass.js'
-import { scanFolder } from './lib/scan.js'
-import { buildSceneGroups, runScenePass } from './lib/scenePass.js'
+import { buildSceneGroups } from './lib/scenePass.js'
 
 // TripSort needs the File System Access API, which only Chrome and Edge have.
 const isSupported = typeof window.showDirectoryPicker === 'function'
@@ -44,6 +40,7 @@ const INITIAL_PROGRESS = {
 export default function App() {
   const [screen, setScreen] = useState('picker')
   const [dirHandle, setDirHandle] = useState(null)
+  const [resumeInfo, setResumeInfo] = useState(null)
   const [folderName, setFolderName] = useState('')
   const [progress, setProgress] = useState(INITIAL_PROGRESS)
   const [scanResult, setScanResult] = useState(null)
@@ -51,7 +48,7 @@ export default function App() {
   const [sceneProgress, setSceneProgress] = useState(null)
   const [modelProgress, setModelProgress] = useState(null)
   const [clipDevice, setClipDevice] = useState(null)
-  const [sceneError, setSceneError] = useState(null)
+  const [failedPass, setFailedPass] = useState(null)
   const [qualityProgress, setQualityProgress] = useState(null)
   const [blurThreshold, setBlurThreshold] = useState(DEFAULT_BLUR_THRESHOLD)
   const [scannedPhotos, setScannedPhotos] = useState([])
@@ -64,9 +61,12 @@ export default function App() {
   const [faceEps, setFaceEps] = useState(DEFAULT_FACE_EPS)
   const [facesEdited, setFacesEdited] = useState(false)
   const [peopleData, setPeopleData] = useState(null)
+  const [isPaused, setIsPaused] = useState(false)
+  const [isPausing, setIsPausing] = useState(false)
   const [error, setError] = useState(null)
 
   const abortRef = useRef(null)
+  const pauseRequestedRef = useRef(false)
   const taskPromiseRef = useRef(null)
   const generationRef = useRef(0)
   const thresholdTimerRef = useRef(null)
@@ -76,11 +76,7 @@ export default function App() {
   const hasQualityRef = useRef(false)
   const hasFacesRef = useRef(false)
 
-  function syncDerivedViews(
-    photos,
-    nextFaces = faces,
-    nextPeople = people,
-  ) {
+  function syncDerivedViews(photos, nextFaces = faces, nextPeople = people) {
     setScanResult((prev) => (prev ? { ...prev, groups: buildDayGroups(photos) } : prev))
     if (hasScenesRef.current) {
       setSceneGroups(buildSceneGroups(photos))
@@ -94,196 +90,153 @@ export default function App() {
     }
   }
 
-  // Restore saved session on page reload so renames, merges, and toggles survive reloads.
   useEffect(() => {
     let cancelled = false
-    async function restoreFromDB() {
-      const [
-        allPhotos,
-        savedFaces,
-        savedPeople,
-        savedFolderName,
-        savedDirHandle,
-        savedPhase,
-        savedBlurThreshold,
-        savedFaceEps,
-        savedFacesEdited,
-      ] = await Promise.all([
-        getAllPhotos(),
-        getAllFaces(),
-        getAllPeople(),
-        getMeta('folderName'),
-        getMeta('dirHandle'),
-        getMeta('phaseDone'),
-        getMeta('blurThreshold'),
-        getMeta('faceEps'),
-        getMeta('facesEdited'),
-      ])
-      if (cancelled || !allPhotos.length || !savedPhase) return
+    async function restore() {
+      const saved = await loadSavedState()
+      if (cancelled || saved.status === 'empty') return
 
-      const scanned = allPhotos.filter((p) => p.status === 'scanned')
-      const counts = {
-        photos: scanned.length,
-        heic: allPhotos.filter((p) => p.kind === 'heic').length,
-        videos: allPhotos.filter((p) => p.kind === 'video').length,
-        errors: allPhotos.filter((p) => p.status === 'error').length,
+      if (saved.status === 'incomplete') {
+        setResumeInfo(saved)
+        return
       }
 
-      hasScenesRef.current = savedPhase >= 2
-      hasQualityRef.current = savedPhase >= 3
-      hasFacesRef.current = savedPhase >= 4
+      hasScenesRef.current = true
+      hasQualityRef.current = true
+      hasFacesRef.current = true
 
-      setDirHandle(savedDirHandle || null)
-      setFolderName(savedFolderName || 'Restored folder')
-      setScannedPhotos(scanned)
+      setDirHandle(saved.dirHandle)
+      setFolderName(saved.folderName)
+      setScannedPhotos(saved.scannedPhotos)
       setScanResult({
-        folderName: savedFolderName || 'Restored folder',
-        groups: buildDayGroups(scanned),
-        counts,
+        folderName: saved.folderName,
+        groups: saved.dayGroups,
+        counts: saved.counts,
       })
-
-      if (savedPhase >= 2) {
-        setSceneGroups(buildSceneGroups(scanned))
-      }
-      if (savedPhase >= 3) {
-        if (typeof savedBlurThreshold === 'number') setBlurThreshold(savedBlurThreshold)
-        setDupGroups(buildDupGroups(scanned))
-        setBlurryPhotos(buildBlurryPhotos(scanned))
-      }
-      if (savedPhase >= 4) {
-        const eps = typeof savedFaceEps === 'number' ? savedFaceEps : DEFAULT_FACE_EPS
-        setFaceEps(eps)
-        setFacesEdited(Boolean(savedFacesEdited))
-        setFaces(savedFaces)
-        setPeople(savedPeople)
-        setPeopleData(buildPeopleViewData(scanned, savedFaces, savedPeople))
-      }
+      setSceneGroups(saved.sceneGroups)
+      setBlurThreshold(saved.blurThreshold)
+      setDupGroups(buildDupGroups(saved.scannedPhotos))
+      setBlurryPhotos(buildBlurryPhotos(saved.scannedPhotos))
+      setFaceEps(saved.faceEps)
+      setFacesEdited(saved.facesEdited)
+      setFaces(saved.faces)
+      setPeople(saved.people)
+      setPeopleData(saved.peopleData)
       setScreen('grid')
     }
-    restoreFromDB()
+    restore()
     return () => {
       cancelled = true
     }
   }, [])
 
-  async function handleFolderPicked(pickedHandle) {
+  async function startPipelineRun(pickedHandle, { resume }) {
     const generation = ++generationRef.current
     abortRef.current?.abort()
     const prevTask = taskPromiseRef.current
     const controller = new AbortController()
     abortRef.current = controller
+    pauseRequestedRef.current = false
 
-    hasScenesRef.current = false
-    hasQualityRef.current = false
-    hasFacesRef.current = false
+    setResumeInfo(null)
     setError(null)
-    setSceneError(null)
+    setFailedPass(null)
+    setIsPaused(false)
+    setIsPausing(false)
     setDirHandle(pickedHandle)
     setFolderName(pickedHandle.name)
-    setProgress(INITIAL_PROGRESS)
-    setScanResult(null)
-    setSceneGroups(null)
-    setSceneProgress(null)
-    setModelProgress(null)
-    setClipDevice(null)
-    setQualityProgress(null)
-    setBlurThreshold(DEFAULT_BLUR_THRESHOLD)
-    setScannedPhotos([])
-    setDupGroups(null)
-    setBlurryPhotos(null)
-    setFaceProgress(null)
-    setFaceBackend(null)
-    setFaces([])
-    setPeople([])
-    setFaceEps(DEFAULT_FACE_EPS)
-    setFacesEdited(false)
-    setPeopleData(null)
-    setScreen('scanning')
+
+    if (!resume) {
+      hasScenesRef.current = false
+      hasQualityRef.current = false
+      hasFacesRef.current = false
+      setProgress(INITIAL_PROGRESS)
+      setScanResult(null)
+      setSceneGroups(null)
+      setSceneProgress(null)
+      setModelProgress(null)
+      setClipDevice(null)
+      setQualityProgress(null)
+      setBlurThreshold(DEFAULT_BLUR_THRESHOLD)
+      setScannedPhotos([])
+      setDupGroups(null)
+      setBlurryPhotos(null)
+      setFaceProgress(null)
+      setFaceBackend(null)
+      setFaces([])
+      setPeople([])
+      setFaceEps(DEFAULT_FACE_EPS)
+      setFacesEdited(false)
+      setPeopleData(null)
+      setScreen('scanning')
+    } else if (!scanResult) {
+      setProgress(INITIAL_PROGRESS)
+      setScreen('scanning')
+    }
 
     const run = (async () => {
       try {
         if (prevTask) await prevTask.catch(() => {})
         if (controller.signal.aborted || generation !== generationRef.current) return
 
-        const result = await scanFolder(pickedHandle, {
-          onProgress: setProgress,
+        const outcome = await runPipeline(pickedHandle, {
+          resume,
+          shouldPause: () => pauseRequestedRef.current,
           signal: controller.signal,
-        })
-        if (!result || controller.signal.aborted || generation !== generationRef.current) return
-
-        setScanResult(result)
-        setScreen('grid')
-
-        if (result.counts.photos > 0) {
-          try {
-            const sceneResult = await runScenePass({
-              onProgress: setSceneProgress,
-              onModelProgress: setModelProgress,
-              onDevice: setClipDevice,
-              signal: controller.signal,
-            })
-            if (!sceneResult || controller.signal.aborted || generation !== generationRef.current) {
-              return
-            }
+          onScanProgress: setProgress,
+          onDayReady: (res) => {
+            if (generation !== generationRef.current) return
+            setScanResult(res)
+            setScreen('grid')
+          },
+          onSceneProgress: setSceneProgress,
+          onModelProgress: setModelProgress,
+          onClipDevice: setClipDevice,
+          onSceneReady: (res) => {
+            if (generation !== generationRef.current) return
             hasScenesRef.current = true
-            setSceneGroups(sceneResult.sceneGroups)
+            setSceneGroups(res.sceneGroups)
             setSceneProgress(null)
-          } catch (err) {
-            if (controller.signal.aborted || generation !== generationRef.current) return
-            console.error('Scene pass failed:', err)
-            setSceneError(err?.message || 'Scene tagging failed.')
+          },
+          onQualityProgress: setQualityProgress,
+          onQualityReady: (res) => {
+            if (generation !== generationRef.current) return
+            hasQualityRef.current = true
+            setBlurThreshold(res.blurThreshold)
+            setScannedPhotos(res.scannedPhotos)
+            syncDerivedViews(res.scannedPhotos)
+            setQualityProgress(null)
+          },
+          onFaceProgress: setFaceProgress,
+          onFaceBackend: setFaceBackend,
+          onFaceReady: (res) => {
+            if (generation !== generationRef.current) return
+            hasFacesRef.current = true
+            setFaces(res.faces)
+            setPeople(res.people)
+            setFaceEps(res.faceEps)
+            setFacesEdited(res.facesEdited)
+            setPeopleData(buildPeopleViewData(res.scannedPhotos, res.faces, res.people))
+            setFaceProgress(null)
+          },
+          onPassError: (errInfo) => {
+            if (generation !== generationRef.current) return
+            setFailedPass(errInfo)
             setSceneProgress(null)
             setModelProgress(null)
-          }
-
-          let latestScanned = []
-          try {
-            const qualityResult = await runQualityPass(pickedHandle, {
-              onProgress: setQualityProgress,
-              signal: controller.signal,
-            })
-            if (!qualityResult || controller.signal.aborted || generation !== generationRef.current) {
-              return
-            }
-            hasQualityRef.current = true
-            latestScanned = qualityResult.scannedPhotos
-            setBlurThreshold(qualityResult.blurThreshold)
-            setScannedPhotos(latestScanned)
-            syncDerivedViews(latestScanned)
             setQualityProgress(null)
-          } catch (err) {
-            if (controller.signal.aborted || generation !== generationRef.current) return
-            console.error('Quality pass failed:', err)
-            setSceneError((prev) => prev || err?.message || 'Blur and duplicate check failed.')
-            setQualityProgress(null)
-          }
+            setFaceProgress(null)
+          },
+        })
 
-          try {
-            const faceResult = await runFacePass(pickedHandle, {
-              onProgress: setFaceProgress,
-              onBackend: setFaceBackend,
-              signal: controller.signal,
-            })
-            if (!faceResult || controller.signal.aborted || generation !== generationRef.current) {
-              return
-            }
-            hasFacesRef.current = true
-            setFaces(faceResult.faces)
-            setPeople(faceResult.people)
-            setFaceEps(faceResult.faceEps)
-            setFacesEdited(faceResult.facesEdited)
-            setPeopleData(buildPeopleViewData(latestScanned, faceResult.faces, faceResult.people))
-            setFaceProgress(null)
-          } catch (err) {
-            if (controller.signal.aborted || generation !== generationRef.current) return
-            console.error('Face pass failed:', err)
-            setSceneError((prev) => prev || err?.message || 'Face detection failed.')
-            setFaceProgress(null)
-          }
+        if (controller.signal.aborted || generation !== generationRef.current) return
+        if (outcome?.paused) {
+          setIsPausing(false)
+          setIsPaused(true)
         }
       } catch (err) {
         if (controller.signal.aborted || generation !== generationRef.current) return
-        console.error('Scan failed:', err)
+        console.error('Pipeline failed:', err)
         setError(err?.message || 'Failed to scan folder.')
         setScreen('picker')
       }
@@ -291,6 +244,24 @@ export default function App() {
 
     taskPromiseRef.current = run
     await run
+  }
+
+  function handlePause() {
+    pauseRequestedRef.current = true
+    setIsPausing(true)
+  }
+
+  async function handleResumeInSession() {
+    if (!dirHandle) return
+    const granted = await ensureReadWritePermission(dirHandle)
+    if (!granted) {
+      setFailedPass({
+        passName: 'Permission',
+        message: 'Folder access permission is required to resume.',
+      })
+      return
+    }
+    startPipelineRun(dirHandle, { resume: true })
   }
 
   function handleBlurThresholdChange(nextThreshold) {
@@ -366,12 +337,11 @@ export default function App() {
       selectedPeople.filter((p) => p.personId !== target.personId).map((p) => p.personId),
     )
 
-    const changedFaces = []
+    const faceUpdates = []
     const nextFaces = faces.map((f) => {
       if (!absorbedIds.has(f.personId)) return f
-      const updated = { ...f, personId: target.personId }
-      changedFaces.push(updated)
-      return updated
+      faceUpdates.push({ faceId: f.faceId, personId: target.personId })
+      return { ...f, personId: target.personId }
     })
 
     const targetFaces = nextFaces.filter((f) => f.personId === target.personId)
@@ -398,21 +368,21 @@ export default function App() {
     setFacesEdited(true)
     syncDerivedViews(scannedPhotos, nextFaces, nextPeople)
 
-    await putFaces(changedFaces)
+    await updateFaceAssignments(faceUpdates)
     await replacePeople(nextPeople)
     await setMeta('facesEdited', true)
   }
 
   async function handleNotThisPerson(faceId) {
-    let changedFace = null
+    let changed = false
     let oldPersonId = null
     const nextFaces = faces.map((f) => {
       if (f.faceId !== faceId) return f
       oldPersonId = f.personId
-      changedFace = { ...f, personId: null, manual: true }
-      return changedFace
+      changed = true
+      return { ...f, personId: null, manual: true }
     })
-    if (!changedFace) return
+    if (!changed) return
 
     const remainingForOld = nextFaces.filter((f) => f.personId === oldPersonId)
     let bestFace = remainingForOld[0]
@@ -437,7 +407,7 @@ export default function App() {
     setFacesEdited(true)
     syncDerivedViews(scannedPhotos, nextFaces, nextPeople)
 
-    await putFaces([changedFace])
+    await updateFaceAssignments([{ faceId, personId: null, manual: true }])
     await replacePeople(nextPeople)
     await setMeta('facesEdited', true)
   }
@@ -486,6 +456,7 @@ export default function App() {
     const generation = ++generationRef.current
     clearTimeout(thresholdTimerRef.current)
     clearTimeout(faceEpsTimerRef.current)
+    pauseRequestedRef.current = false
     abortRef.current?.abort()
     abortRef.current = null
     const pendingTask = taskPromiseRef.current
@@ -495,6 +466,7 @@ export default function App() {
     hasFacesRef.current = false
 
     setScreen('picker')
+    setResumeInfo(null)
     setDirHandle(null)
     setScanResult(null)
     setSceneGroups(null)
@@ -513,7 +485,9 @@ export default function App() {
     setFaceEps(DEFAULT_FACE_EPS)
     setFacesEdited(false)
     setPeopleData(null)
-    setSceneError(null)
+    setIsPaused(false)
+    setIsPausing(false)
+    setFailedPass(null)
     setFolderName('')
     setProgress(INITIAL_PROGRESS)
     setError(null)
@@ -528,8 +502,11 @@ export default function App() {
       {screen === 'picker' && (
         <FolderPicker
           isSupported={isSupported}
+          resumeInfo={resumeInfo}
           error={error}
-          onFolderPicked={handleFolderPicked}
+          onFolderPicked={(handle) => startPipelineRun(handle, { resume: false })}
+          onResumeScan={(handle) => startPipelineRun(handle, { resume: true })}
+          onStartFresh={handleStartOver}
           onError={setError}
         />
       )}
@@ -537,6 +514,10 @@ export default function App() {
         <ProgressBar
           folderName={folderName}
           progress={progress}
+          isPaused={isPaused}
+          isPausing={isPausing}
+          onPause={handlePause}
+          onResume={handleResumeInSession}
           onStartOver={handleStartOver}
         />
       )}
@@ -558,7 +539,10 @@ export default function App() {
           faceProgress={faceProgress}
           clipDevice={clipDevice}
           faceBackend={faceBackend}
-          sceneError={sceneError}
+          isPaused={isPaused}
+          isPausing={isPausing}
+          canResume={Boolean(dirHandle)}
+          failedPass={failedPass}
           onBlurThresholdChange={handleBlurThresholdChange}
           onFaceEpsChange={handleFaceEpsChange}
           onRegroupFaces={handleRegroupFaces}
@@ -567,6 +551,9 @@ export default function App() {
           onNotThisPerson={handleNotThisPerson}
           onToggleDupKeep={handleToggleDupKeep}
           onToggleBlurryKeep={handleToggleBlurryKeep}
+          onPause={handlePause}
+          onResume={handleResumeInSession}
+          onRetryPass={handleResumeInSession}
           onOpenReview={() => setScreen('review')}
           onStartOver={handleStartOver}
         />

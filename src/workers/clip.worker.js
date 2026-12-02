@@ -34,19 +34,22 @@ function l2Normalise(vec) {
 }
 
 function extractRows(tensor) {
-  if (tensor.type !== 'float32') {
-    tensor = tensor.to('float32')
+  const converted = tensor.type !== 'float32' ? tensor.to('float32') : null
+  const src = converted || tensor
+  try {
+    const [batch, dim] = src.dims
+    const data = src.data
+    const rows = new Array(batch)
+    for (let i = 0; i < batch; i++) {
+      const offset = i * dim
+      const vec = new Float32Array(dim)
+      vec.set(data.subarray(offset, offset + dim))
+      rows[i] = l2Normalise(vec)
+    }
+    return rows
+  } finally {
+    converted?.dispose?.()
   }
-  const [batch, dim] = tensor.dims
-  const data = tensor.data
-  const rows = new Array(batch)
-  for (let i = 0; i < batch; i++) {
-    const offset = i * dim
-    const vec = new Float32Array(dim)
-    vec.set(data.subarray(offset, offset + dim))
-    rows[i] = l2Normalise(vec)
-  }
-  return rows
 }
 
 function reportProgress(info) {

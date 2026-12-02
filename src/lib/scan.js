@@ -1,6 +1,15 @@
-// Folder scan loop: reads EXIF + thumbnails in batches of 32 and saves to IndexedDB.
-import { clearAll, putPhotos, putThumbs, setMeta } from './db.js'
+// Folder scan loop: reads EXIF + thumbnails in batches of 32 with resume and pause.
 import { groupPhotosByDay } from './days.js'
+import {
+  clearAll,
+  deletePhotoData,
+  getAllPhotos,
+  putPhotos,
+  putThumbs,
+  replacePeople,
+  setMeta,
+} from './db.js'
+import { createEtaTracker } from './eta.js'
 import { readDateAndGps } from './exif.js'
 import { listFiles } from './fs.js'
 import { makeThumb } from './thumbs.js'
@@ -48,29 +57,31 @@ function makePhotoRecord(entry, overrides) {
   }
 }
 
-function formatProgressText(done, total, elapsedMs) {
-  const countPart = `${done.toLocaleString()} / ${total.toLocaleString()}`
-  if (done === 0 || elapsedMs <= 0) {
-    return `${countPart} · estimating…`
-  }
-  const avgMsPerPhoto = elapsedMs / done
-  const remainingMs = avgMsPerPhoto * (total - done)
-  if (remainingMs < 60_000) {
-    const secs = Math.max(1, Math.round(remainingMs / 1000))
-    return `${countPart} · about ${secs} sec left`
-  }
-  const mins = Math.max(1, Math.round(remainingMs / 60_000))
-  return `${countPart} · about ${mins} min left`
+function sameFile(prev, entry) {
+  return (
+    prev &&
+    prev.size === entry.size &&
+    prev.lastModified === entry.lastModified &&
+    (prev.status === 'scanned' || prev.status === 'skipped' || prev.status === 'error')
+  )
 }
 
-export async function scanFolder(dirHandle, { onProgress, signal } = {}) {
-  await clearAll()
-  if (signal?.aborted) return null
-
-  await setMeta('folderName', dirHandle.name)
-  await setMeta('dirHandle', dirHandle)
-  await setMeta('lastBatchIndex', -1)
-  await setMeta('phaseDone', 0)
+export async function scanFolder(
+  dirHandle,
+  { resume = false, onProgress, shouldPause, signal } = {},
+) {
+  let existingByPath = new Map()
+  if (!resume) {
+    await clearAll()
+    if (signal?.aborted) return null
+    await setMeta('folderName', dirHandle.name)
+    await setMeta('dirHandle', dirHandle)
+    await setMeta('lastBatchIndex', -1)
+    await setMeta('phaseDone', 0)
+  } else {
+    const existing = await getAllPhotos()
+    existingByPath = new Map(existing.map((p) => [p.path, p]))
+  }
 
   const counts = { photos: 0, heic: 0, videos: 0, errors: 0 }
 
@@ -85,40 +96,101 @@ export async function scanFolder(dirHandle, { onProgress, signal } = {}) {
   const entries = await listFiles(dirHandle)
   if (signal?.aborted) return null
 
-  const photoEntries = []
-  const skippedRecords = []
+  const todoPhotos = []
+  const newSkippedRecords = []
+  const scannedRecords = []
+  const changedPaths = []
+  const listedPaths = new Set()
+  let totalPhotos = 0
 
   for (const entry of entries) {
+    listedPaths.add(entry.path)
+    const prev = existingByPath.get(entry.path)
     if (entry.kind === 'photo') {
-      photoEntries.push(entry)
+      totalPhotos += 1
+      if (resume && sameFile(prev, entry)) {
+        if (prev.status === 'scanned') {
+          counts.photos += 1
+          scannedRecords.push(prev)
+        } else if (prev.status === 'error') {
+          counts.errors += 1
+        }
+      } else {
+        if (resume && prev) changedPaths.push(entry.path)
+        todoPhotos.push(entry)
+      }
     } else if (entry.kind === 'heic' || entry.kind === 'video') {
       if (entry.kind === 'heic') counts.heic += 1
       else counts.videos += 1
-      skippedRecords.push(makePhotoRecord(entry, { status: 'skipped' }))
+      if (!(resume && sameFile(prev, entry))) {
+        if (resume && prev) changedPaths.push(entry.path)
+        newSkippedRecords.push(makePhotoRecord(entry, { status: 'skipped' }))
+      }
     }
   }
 
-  await putPhotos(skippedRecords)
+  if (resume) {
+    const removedPaths = []
+    for (const oldPath of existingByPath.keys()) {
+      if (!listedPaths.has(oldPath)) removedPaths.push(oldPath)
+    }
+
+    let deletedFaces = 0
+    if (removedPaths.length > 0) {
+      deletedFaces += await deletePhotoData(removedPaths, { includePhotoAndThumb: true })
+    }
+    if (changedPaths.length > 0) {
+      deletedFaces += await deletePhotoData(changedPaths, { includePhotoAndThumb: false })
+    }
+    if (deletedFaces > 0) {
+      await replacePeople([])
+    }
+    if (removedPaths.length > 0 || changedPaths.length > 0) {
+      console.log(
+        `Resume cleanup: removed ${removedPaths.length} deleted files, cleared ${changedPaths.length} changed files (${deletedFaces} old faces removed)`,
+      )
+    }
+    if (signal?.aborted) return null
+  }
+
+  await putPhotos(newSkippedRecords)
   if (signal?.aborted) return null
-  await setMeta('totalPhotos', photoEntries.length)
+  await setMeta('totalPhotos', totalPhotos)
   if (signal?.aborted) return null
 
-  const total = photoEntries.length
+  const alreadyDone = counts.photos + counts.errors
+  const eta = createEtaTracker(totalPhotos)
+
   onProgress?.({
     stage: 'scanning',
-    done: 0,
-    total,
-    progressText: formatProgressText(0, total, 0),
+    done: alreadyDone,
+    total: totalPhotos,
+    progressText: eta.format(alreadyDone),
     counts: { ...counts },
   })
 
-  const scannedRecords = []
-  const scanStart = performance.now()
+  if (shouldPause?.()) {
+    return {
+      paused: true,
+      folderName: dirHandle.name,
+      groups: [],
+      counts,
+    }
+  }
 
-  for (let batchIndex = 0, start = 0; start < total; batchIndex += 1, start += BATCH_SIZE) {
+  for (let batchIndex = 0, start = 0; start < todoPhotos.length; batchIndex += 1, start += BATCH_SIZE) {
     if (signal?.aborted) return null
+    if (shouldPause?.()) {
+      return {
+        paused: true,
+        folderName: dirHandle.name,
+        groups: [],
+        counts,
+      }
+    }
 
-    const batch = photoEntries.slice(start, start + BATCH_SIZE)
+    const batchStart = performance.now()
+    const batch = todoPhotos.slice(start, start + BATCH_SIZE)
     const processed = await mapLimit(batch, CONCURRENCY, async (entry) => {
       if (signal?.aborted) return null
       try {
@@ -167,35 +239,43 @@ export async function scanFolder(dirHandle, { onProgress, signal } = {}) {
     await setMeta('lastBatchIndex', batchIndex)
     if (signal?.aborted) return null
 
-    const done = start + batch.length
-    const elapsedMs = performance.now() - scanStart
+    const done = counts.photos + counts.errors
+    const batchMs = performance.now() - batchStart
     onProgress?.({
       stage: 'scanning',
       done,
-      total,
-      progressText: formatProgressText(done, total, elapsedMs),
+      total: totalPhotos,
+      progressText: eta.recordBatch(batch.length, batchMs, done),
       counts: { ...counts },
     })
+
+    if (shouldPause?.()) {
+      return {
+        paused: true,
+        folderName: dirHandle.name,
+        groups: [],
+        counts,
+      }
+    }
   }
 
   if (signal?.aborted) return null
 
   onProgress?.({
     stage: 'grouping',
-    done: total,
-    total,
+    done: totalPhotos,
+    total: totalPhotos,
     progressText: 'Grouping photos by day…',
     counts: { ...counts },
   })
 
   const { groups, updatedPhotos } = groupPhotosByDay(scannedRecords)
   await putPhotos(updatedPhotos)
-  if (signal?.aborted) return null
-  await setMeta('phaseDone', 1)
 
   if (signal?.aborted) return null
 
   return {
+    paused: false,
     folderName: dirHandle.name,
     groups,
     counts,
