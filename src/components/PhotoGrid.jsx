@@ -1,8 +1,9 @@
-// Grid of photo thumbnails with By Day, By Scene, Duplicates, and Blurry tabs.
+// Grid of photo thumbnails with By Day, By Scene, By Person, Duplicates, and Blurry tabs.
 import { useEffect, useRef, useState } from 'react'
 import { dayLabel } from '../lib/days.js'
 import { getThumb } from '../lib/db.js'
 import GroupView from './GroupView.jsx'
+import PeopleCards from './PeopleCards.jsx'
 
 const BLURRY_PAGE_SIZE = 60
 const DUP_GROUP_PAGE_SIZE = 20
@@ -89,7 +90,7 @@ function DuplicatesView({ dupGroups, onToggleKeep }) {
           <div className="dup-row-head">
             <span>Duplicate group #{group.dupGroup}</span>
             <span className="day-count">
-              {group.photos.length} photos · click a photo to toggle keep
+              {group.photos.length} photos · click a photo to keep only that one
             </span>
           </div>
           <div className="dup-row-photos">
@@ -200,16 +201,26 @@ export default function PhotoGrid({
   folderName,
   groups,
   sceneGroups,
+  peopleData,
   dupGroups,
   blurryPhotos,
   blurThreshold,
+  faceEps,
+  facesEdited,
   counts,
   sceneProgress,
   modelProgress,
   qualityProgress,
+  faceProgress,
   clipDevice,
+  faceBackend,
   sceneError,
   onBlurThresholdChange,
+  onFaceEpsChange,
+  onRegroupFaces,
+  onRenamePerson,
+  onMergePeople,
+  onNotThisPerson,
   onToggleDupKeep,
   onToggleBlurryKeep,
   onStartOver,
@@ -224,11 +235,16 @@ export default function PhotoGrid({
     qualityProgress && qualityProgress.total > 0
       ? Math.min(100, Math.round((qualityProgress.done / qualityProgress.total) * 100))
       : 0
+  const facePct =
+    faceProgress && faceProgress.total > 0
+      ? Math.min(100, Math.round((faceProgress.done / faceProgress.total) * 100))
+      : 0
 
   const normalCount = groups.reduce((sum, g) => sum + g.photos.length, 0)
   const sceneCount = sceneGroups
     ? sceneGroups.reduce((sum, g) => sum + g.photos.length, 0)
     : null
+  const peopleCount = peopleData ? peopleData.cards.length : null
   const dupCount = dupGroups
     ? dupGroups.reduce((sum, g) => sum + g.photos.filter((p) => !p.isBestInDup).length, 0)
     : null
@@ -241,6 +257,7 @@ export default function PhotoGrid({
           <div className="title-row">
             <h2>{folderName}</h2>
             {badge && <span className="device-badge">{badge}</span>}
+            {faceBackend && <span className="device-badge">Faces: {faceBackend}</span>}
           </div>
           <p className="results-summary">
             {normalCount.toLocaleString()} sorted ({counts.photos.toLocaleString()} scanned) across{' '}
@@ -308,6 +325,29 @@ export default function PhotoGrid({
         </div>
       )}
 
+      {faceProgress && (
+        <div className="pass-banner">
+          <div className="pass-banner-head">
+            <span>Finding faces &amp; grouping people</span>
+            <span className="progress-text">{faceProgress.progressText}</span>
+          </div>
+          <div className="progress-track">
+            <div
+              className={
+                faceProgress.stage === 'loading-model' || faceProgress.stage === 'clustering'
+                  ? 'progress-fill indeterminate'
+                  : 'progress-fill'
+              }
+              style={
+                faceProgress.stage === 'loading-model' || faceProgress.stage === 'clustering'
+                  ? undefined
+                  : { width: `${facePct}%` }
+              }
+            />
+          </div>
+        </div>
+      )}
+
       {sceneError && <p className="warning error-banner">{sceneError}</p>}
 
       {groups.length === 0 ? (
@@ -334,6 +374,15 @@ export default function PhotoGrid({
               onClick={() => setActiveTab('scene')}
             >
               {sceneCount === null ? 'By Scene' : `By Scene (${sceneCount.toLocaleString()})`}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'person'}
+              className={activeTab === 'person' ? 'tab-btn active' : 'tab-btn'}
+              onClick={() => setActiveTab('person')}
+            >
+              {peopleCount === null ? 'By Person' : `By Person (${peopleCount.toLocaleString()})`}
             </button>
             <button
               type="button"
@@ -377,6 +426,23 @@ export default function PhotoGrid({
                 <p className="empty-state">Tagging scenes with CLIP… groups will appear here shortly.</p>
               )}
             </div>
+          )}
+
+          {activeTab === 'person' && (
+            peopleData ? (
+              <PeopleCards
+                peopleData={peopleData}
+                faceEps={faceEps}
+                facesEdited={facesEdited}
+                onFaceEpsChange={onFaceEpsChange}
+                onRegroupFaces={onRegroupFaces}
+                onRenamePerson={onRenamePerson}
+                onMergePeople={onMergePeople}
+                onNotThisPerson={onNotThisPerson}
+              />
+            ) : (
+              <p className="empty-state">Detecting faces and grouping people… results will appear shortly.</p>
+            )
           )}
 
           {activeTab === 'duplicates' && (

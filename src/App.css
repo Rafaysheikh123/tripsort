@@ -384,3 +384,152 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   width: 220px;
   accent-color: #1d6b4f;
 }
+
+/* People cards & By Person tab */
+.people-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.merge-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.people-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.person-card {
+  background: #fff;
+  border: 2px solid #e5e5e0;
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.person-card.is-selected {
+  border-color: #1d6b4f;
+}
+
+.person-card.is-open {
+  border-color: #1d6b4f;
+  box-shadow: 0 0 0 2px rgba(29, 107, 79, 0.16);
+}
+
+.person-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #555;
+  cursor: pointer;
+}
+
+.person-cover-btn {
+  padding: 0;
+  background: #e5e5e0;
+  border-radius: 8px;
+  overflow: hidden;
+  aspect-ratio: 1;
+  width: 100%;
+}
+
+.person-cover-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.person-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.person-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.person-name {
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.person-count {
+  font-size: 13px;
+  color: #666;
+}
+
+.link-btn {
+  background: transparent;
+  color: #1d6b4f;
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rename-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rename-form input {
+  font: inherit;
+  font-size: 14px;
+  padding: 4px 8px;
+  border: 1px solid #c8c8c4;
+  border-radius: 6px;
+}
+
+.rename-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.mini-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.person-drawer {
+  background: #fff;
+  border: 1px solid #e5e5e0;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.face-crops-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 10px;
+}
+
+.face-crop-btn {
+  position: relative;
+  padding: 0;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #e5e5e0;
+}
+
+.face-crop-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

@@ -126,3 +126,43 @@ export async function clearAll() {
   }
   await tx.done
 }
+
+export async function putFaces(faces) {
+  if (!faces.length) return
+  const db = await getDB()
+  const tx = db.transaction('faces', 'readwrite')
+  for (const face of faces) {
+    tx.store.put(face)
+  }
+  await tx.done
+}
+
+export async function getAllFaces() {
+  const db = await getDB()
+  return db.getAll('faces')
+}
+
+export async function putPeople(people) {
+  if (!people.length) return
+  const db = await getDB()
+  const tx = db.transaction('people', 'readwrite')
+  for (const person of people) {
+    tx.store.put(person)
+  }
+  await tx.done
+}
+
+export async function replacePeople(people) {
+  const db = await getDB()
+  const tx = db.transaction('people', 'readwrite')
+  tx.store.clear()
+  for (const person of people) {
+    tx.store.put(person)
+  }
+  await tx.done
+}
+
+export async function getAllPeople() {
+  const db = await getDB()
+  return db.getAll('people')
+}

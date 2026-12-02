@@ -50,7 +50,7 @@ src/
   `{ path, name, size, lastModified, takenAt, gps, day, scene, sceneScore, sharpness, isBlurry, blurOverride, dupGroup, isBestInDup, faceIds, status }`
 - `thumbs` store, key = path: 256 px JPEG Blob (quality 0.75)
 - `embeddings` store, key = path: CLIP `Float32Array(512)`, L2-normalised
-- `faces` store, key = faceId: `{ faceId, path, box, embedding, personId }`
+- `faces` store, key = faceId: `{ faceId, path, box, crop, embedding, personId }`
 - `people` store, key = personId: `{ personId, name, coverFaceId, faceCount }`
 - `meta` store: `{ folderName, dirHandle, totalPhotos, lastBatchIndex, phaseDone }`
 
