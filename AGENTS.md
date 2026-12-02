@@ -1,0 +1,79 @@
+# TripSort — rules for every agent
+
+## What we are building
+TripSort is a free website that sorts a big photo folder (up to 16,000 photos) into folders by day, scene, person, duplicates and blurry. All AI runs inside the user's browser, so photos are never uploaded. It is a college FAI project and must work in a live demo on Chrome or Edge, on Windows and Mac.
+
+## Hard rules
+- Frontend only: React + Vite, plain JavaScript (no TypeScript). No backend, no database server. Deployed on Vercel as a static site.
+- Never send photos, thumbnails or embeddings to any server. The only network requests allowed are AI model downloads (Hugging Face / jsDelivr). Phase 7 extras that need the network must be opt-in with a clear button.
+- Never change, rename or delete the user's original photos. Copy is the default. Move happens only if the user picks it and confirms.
+- Never keep a full-size image in memory. Decode one file at a time with `createImageBitmap(file, { resizeWidth, resizeQuality: 'medium' })`, make what you need, then call `bitmap.close()`.
+- All AI work runs in Web Workers so the page never freezes. Workers are created with `new Worker(new URL('./workers/x.worker.js', import.meta.url), { type: 'module' })`.
+- Process photos in batches of 32 and save results to IndexedDB after every batch, so a scan can resume after the tab closes.
+- Chrome and Edge only. If `window.showDirectoryPicker` is missing, show: "Please open TripSort in Chrome or Edge on a laptop."
+- Do not add COOP/COEP headers.
+- Keep code small and readable; a student explains it in a viva. Put a one-line comment above each AI function naming the concept (embedding, cosine similarity, zero-shot classification, DBSCAN, Laplacian variance).
+- Don't add libraries beyond the stack below without asking.
+- Check current library APIs with Context7 before using them (Transformers.js, Human, exifr, idb, density-clustering).
+
+## Stack
+| Job | Tool |
+| --- | --- |
+| UI | React + Vite, one `App.css`, no UI framework |
+| Read and write folders | File System Access API, `showDirectoryPicker({ mode: 'readwrite' })` |
+| Dates and GPS | `exifr` |
+| Scenes, duplicates, text search | CLIP via `@huggingface/transformers`, model `Xenova/clip-vit-base-patch32`, `CLIPVisionModelWithProjection` + `CLIPTextModelWithProjection`, device `webgpu`, fallback `wasm` with dtype `q8` |
+| Faces | `@vladmandic/human`, face detector + description (embedding), `modelBasePath: 'https://cdn.jsdelivr.net/npm/@vladmandic/human/models/'` |
+| Face grouping | DBSCAN from `density-clustering`, distance = 1 − similarity |
+| Blur | Laplacian variance on a grayscale 256 px thumbnail, own code |
+| Storage | IndexedDB via `idb` |
+
+## Files
+```
+src/
+  App.jsx                 screens and app state
+  App.css
+  lib/fs.js               pick folder, list photos, write output folders
+  lib/exif.js             dates and GPS
+  lib/thumbs.js           256 px thumbnails
+  lib/db.js               IndexedDB wrapper
+  lib/similarity.js       cosine similarity, top-k
+  lib/blur.js             Laplacian variance
+  lib/cluster.js          DBSCAN wrapper
+  workers/clip.worker.js
+  workers/face.worker.js
+  components/             FolderPicker, ProgressBar, PhotoGrid, GroupView, PeopleCards, ReviewScreen
+```
+
+## Data (IndexedDB database "tripsort")
+- `photos` store, key = relative path:
+  `{ path, name, size, lastModified, takenAt, gps, day, scene, sceneScore, sharpness, isBlurry, dupGroup, isBestInDup, faceIds, status }`
+- `thumbs` store, key = path: 256 px JPEG Blob (quality 0.75)
+- `embeddings` store, key = path: CLIP `Float32Array(512)`, L2-normalised
+- `faces` store, key = faceId: `{ faceId, path, box, embedding, personId }`
+- `people` store, key = personId: `{ personId, name, coverFaceId, faceCount }`
+- `meta` store: `{ folderName, dirHandle, totalPhotos, lastBatchIndex, phaseDone }`
+
+## Photo types
+Process `.jpg .jpeg .png .webp`. Do not run AI on `.heic .heif` or videos (`.mp4 .mov`). Copy them untouched into `Unsorted/` and `Videos/`.
+
+## Output (written inside the picked folder)
+```
+TripSort Sorted/
+  By Day/Day 1 - 12 Nov 2026/
+  By Scene/Beach/
+  By Person/<name>/
+  Duplicates/
+  Blurry/
+  Unsorted/
+  Videos/
+```
+A non-best duplicate goes only to `Duplicates/`. A blurry photo goes only to `Blurry/`. Neither appears in the other groups.
+
+## Phases (do ONLY the phase in my prompt)
+0 Setup · 1 Read folder + group by day · 2 CLIP scenes · 3 Duplicates + blur · 4 Faces · 5 Review + create folders · 6 Scale to 16,000 + resume · 7 Extras · 8 Demo (no code)
+
+## When you finish a phase
+1. Run `npm run build` and fix every error and warning you caused.
+2. Start `npm run dev` and use the browser subagent to load the page and check the console for errors. (Folder picking needs a human click, so I test that part myself.)
+3. Stop. Print: files changed, how I should test, what is not done. Do not start the next phase.
