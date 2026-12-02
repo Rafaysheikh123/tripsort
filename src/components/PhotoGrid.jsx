@@ -1,138 +1,40 @@
-// Grid of photo thumbnails grouped by day with lazy object URL loading.
-import { useEffect, useRef, useState } from 'react'
+// Grid of photo thumbnails with By Day and By Scene tabs.
+import { useState } from 'react'
 import { dayLabel } from '../lib/days.js'
-import { getThumb } from '../lib/db.js'
+import GroupView from './GroupView.jsx'
 
-const PAGE_SIZE = 60
-
-function DayGroup({ group }) {
-  const [expanded, setExpanded] = useState(true)
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
-  const [urls, setUrls] = useState({})
-  const urlsRef = useRef(new Map())
-
-  function revokeGroupUrls() {
-    for (const url of urlsRef.current.values()) {
-      URL.revokeObjectURL(url)
-    }
-    urlsRef.current.clear()
-  }
-
-  useEffect(() => {
-    return () => revokeGroupUrls()
-  }, [])
-
-  useEffect(() => {
-    if (!expanded) return
-    let cancelled = false
-
-    const shown = group.photos.slice(0, visibleCount)
-    const missing = shown.filter((photo) => !urlsRef.current.has(photo.path))
-    if (missing.length === 0) return
-
-    async function loadThumbs() {
-      const batch = []
-      for (const photo of missing) {
-        if (cancelled) break
-        const blob = await getThumb(photo.path)
-        if (cancelled) break
-        if (blob && !urlsRef.current.has(photo.path)) {
-          const url = URL.createObjectURL(blob)
-          urlsRef.current.set(photo.path, url)
-          batch.push([photo.path, url])
-        }
-        if (batch.length >= 15) {
-          const toCommit = batch.splice(0, batch.length)
-          setUrls((prev) => {
-            const next = { ...prev }
-            for (const [path, url] of toCommit) next[path] = url
-            return next
-          })
-        }
-      }
-      if (!cancelled && batch.length > 0) {
-        setUrls((prev) => {
-          const next = { ...prev }
-          for (const [path, url] of batch) next[path] = url
-          return next
-        })
-      }
-    }
-
-    loadThumbs()
-    return () => {
-      cancelled = true
-    }
-  }, [expanded, visibleCount, group.photos])
-
-  function handleToggle() {
-    if (expanded) {
-      revokeGroupUrls()
-      setUrls({})
-      setExpanded(false)
-    } else {
-      setExpanded(true)
-    }
-  }
-
-  const shownPhotos = expanded ? group.photos.slice(0, visibleCount) : []
-  const remaining = group.photos.length - shownPhotos.length
-  const nextStep = Math.min(PAGE_SIZE, remaining)
-
-  return (
-    <section className="day-group">
-      <header className="day-header">
-        <button
-          type="button"
-          className="day-toggle"
-          aria-expanded={expanded}
-          onClick={handleToggle}
-        >
-          <span className="chevron" aria-hidden="true">
-            {expanded ? '▾' : '▸'}
-          </span>
-          <span className="day-title">{dayLabel(group.day, group.date)}</span>
-          <span className="day-count">
-            {group.photos.length.toLocaleString()} {group.photos.length === 1 ? 'photo' : 'photos'}
-          </span>
-        </button>
-      </header>
-      {expanded && (
-        <>
-          <div className="thumb-grid">
-            {shownPhotos.map((photo) => (
-              <figure key={photo.path} className="thumb-card" title={photo.path}>
-                {urls[photo.path] ? (
-                  <img src={urls[photo.path]} alt={photo.name} loading="lazy" />
-                ) : (
-                  <div className="thumb-placeholder" aria-hidden="true" />
-                )}
-              </figure>
-            ))}
-          </div>
-          {remaining > 0 && (
-            <div className="show-more-wrap">
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
-              >
-                Show more (+{nextStep})
-              </button>
-            </div>
-          )}
-        </>
-      )}
-    </section>
-  )
+function deviceLabel(device) {
+  if (device === 'webgpu') return 'Running on GPU (WebGPU)'
+  if (device === 'wasm') return 'Running on CPU'
+  return null
 }
 
-export default function PhotoGrid({ folderName, groups, counts, onStartOver }) {
+export default function PhotoGrid({
+  folderName,
+  groups,
+  sceneGroups,
+  counts,
+  sceneProgress,
+  modelProgress,
+  clipDevice,
+  sceneError,
+  onStartOver,
+}) {
+  const [activeTab, setActiveTab] = useState('day')
+  const badge = deviceLabel(clipDevice)
+  const scenePct =
+    sceneProgress && sceneProgress.total > 0
+      ? Math.min(100, Math.round((sceneProgress.done / sceneProgress.total) * 100))
+      : 0
+
   return (
     <section className="results-screen">
       <div className="results-topbar">
         <div>
-          <h2>{folderName}</h2>
+          <div className="title-row">
+            <h2>{folderName}</h2>
+            {badge && <span className="device-badge">{badge}</span>}
+          </div>
           <p className="results-summary">
             {counts.photos.toLocaleString()} photos across {groups.length}{' '}
             {groups.length === 1 ? 'day' : 'days'} · {counts.heic.toLocaleString()} HEIC skipped ·{' '}
@@ -144,16 +46,94 @@ export default function PhotoGrid({ folderName, groups, counts, onStartOver }) {
         </button>
       </div>
 
+      {modelProgress?.visible && (
+        <div className="pass-banner">
+          <div className="pass-banner-head">
+            <span>Downloading CLIP scene model (first visit only)…</span>
+            <span>{modelProgress.percent}%</span>
+          </div>
+          <div className="progress-track">
+            <div className="progress-fill" style={{ width: `${modelProgress.percent}%` }} />
+          </div>
+        </div>
+      )}
+
+      {sceneProgress && (
+        <div className="pass-banner">
+          <div className="pass-banner-head">
+            <span>Tagging scenes</span>
+            <span className="progress-text">{sceneProgress.progressText}</span>
+          </div>
+          <div className="progress-track">
+            <div
+              className={
+                sceneProgress.stage === 'loading-model' || sceneProgress.stage === 'labeling'
+                  ? 'progress-fill indeterminate'
+                  : 'progress-fill'
+              }
+              style={
+                sceneProgress.stage === 'loading-model' || sceneProgress.stage === 'labeling'
+                  ? undefined
+                  : { width: `${scenePct}%` }
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {sceneError && <p className="warning error-banner">{sceneError}</p>}
+
       {groups.length === 0 ? (
         <p className="empty-state">
           No supported photos (.jpg, .jpeg, .png, .webp) were found in this folder.
         </p>
       ) : (
-        <div className="days-list">
-          {groups.map((group) => (
-            <DayGroup key={group.dateKey} group={group} />
-          ))}
-        </div>
+        <>
+          <div className="tabs-bar" role="tablist" aria-label="View photos by">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'day'}
+              className={activeTab === 'day' ? 'tab-btn active' : 'tab-btn'}
+              onClick={() => setActiveTab('day')}
+            >
+              By Day
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'scene'}
+              className={activeTab === 'scene' ? 'tab-btn active' : 'tab-btn'}
+              onClick={() => setActiveTab('scene')}
+            >
+              By Scene
+            </button>
+          </div>
+
+          {activeTab === 'day' && (
+            <div className="days-list">
+              {groups.map((group) => (
+                <GroupView
+                  key={group.dateKey}
+                  title={dayLabel(group.day, group.date)}
+                  photos={group.photos}
+                />
+              ))}
+            </div>
+          )}
+
+          {activeTab === 'scene' && (
+            <div className="days-list">
+              {sceneGroups ? (
+                sceneGroups.map((group) => (
+                  <GroupView key={group.key} title={group.title} photos={group.photos} />
+                ))
+              ) : (
+                <p className="empty-state">Tagging scenes with CLIP… groups will appear here shortly.</p>
+              )}
+            </div>
+          )}
+        </>
       )}
     </section>
   )

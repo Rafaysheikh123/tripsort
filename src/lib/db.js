@@ -76,6 +76,38 @@ export async function getThumb(path) {
   return db.get('thumbs', path)
 }
 
+export async function putEmbeddings(entries) {
+  if (!entries.length) return
+  const db = await getDB()
+  const tx = db.transaction('embeddings', 'readwrite')
+  for (const [path, embedding] of entries) {
+    tx.store.put(embedding, path)
+  }
+  await tx.done
+}
+
+export async function getEmbedding(path) {
+  const db = await getDB()
+  return db.get('embeddings', path)
+}
+
+export async function getEmbeddingKeys() {
+  const db = await getDB()
+  return db.getAllKeys('embeddings')
+}
+
+export async function getAllEmbeddings() {
+  const db = await getDB()
+  const tx = db.transaction('embeddings', 'readonly')
+  const entries = []
+  let cursor = await tx.store.openCursor()
+  while (cursor) {
+    entries.push([cursor.key, cursor.value])
+    cursor = await cursor.continue()
+  }
+  return entries
+}
+
 export async function setMeta(name, value) {
   const db = await getDB()
   return db.put('meta', value, name)
