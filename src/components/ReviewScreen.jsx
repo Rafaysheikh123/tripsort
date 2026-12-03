@@ -1,9 +1,11 @@
-// Final review before creating the output folders.
+// Create folders: the folder tree that will be written, Copy or Move, size, and the write itself.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { dayLabel } from '../lib/days.js'
 import { getAllPhotos, putPhotos } from '../lib/db.js'
 import { buildOutputPlan, ensureReadWritePermission, writeOutput } from '../lib/fs.js'
 import { UNKNOWN_PLACE } from '../lib/places.js'
+import { Icon, Logo, ThemeToggle } from './ui.jsx'
+import { formatCount, plural } from '../lib/format.js'
+import useThumbUrls from './useThumbUrls.js'
 
 const FIVE_GB = 5 * 1024 * 1024 * 1024
 
@@ -34,6 +36,7 @@ export default function ReviewScreen({
   scannedPhotos,
   onBack,
   onStartOver,
+  modeBadge,
 }) {
   const [mode, setMode] = useState('copy')
   const [includeDay, setIncludeDay] = useState(true)
@@ -48,6 +51,7 @@ export default function ReviewScreen({
   const [writing, setWriting] = useState(false)
   const [writeProgress, setWriteProgress] = useState(null)
   const [writeResult, setWriteResult] = useState(null)
+  const [writingTasks, setWritingTasks] = useState(null)
   const [movedDone, setMovedDone] = useState(false)
   const [error, setError] = useState(null)
   const abortRef = useRef(null)
@@ -171,6 +175,8 @@ export default function ReviewScreen({
     abortRef.current = controller
     setWriting(true)
     setWriteResult(null)
+    setWritingTasks(latestPlan.tasks)
+    measureRows()
     setWriteProgress({ done: 0, total: latestPlan.tasks.length })
 
     try {
@@ -210,6 +216,7 @@ export default function ReviewScreen({
     } finally {
       abortRef.current = null
       setWriting(false)
+      setWritingTasks(null)
     }
   }
 
@@ -222,268 +229,269 @@ export default function ReviewScreen({
       ? Math.min(100, Math.round((writeProgress.done / writeProgress.total) * 100))
       : 0
 
+  // Files per top-level folder, from the same plan that will be written.
+  const planCounts = useMemo(() => {
+    const map = {}
+    for (const task of plan.tasks) map[task.segments[0]] = (map[task.segments[0]] || 0) + 1
+    return map
+  }, [plan])
+
+  const isMove = mode === 'move'
+  const sceneTotal = sceneGroups ? sceneGroups.reduce((s, g) => s + g.photos.length, 0) : 0
+  const personTotal = peopleData ? peopleData.cards.reduce((s, c) => s + c.photos.length, 0) : 0
+  const placeTotal = placeGroups.reduce((s, g) => s + g.photos.length, 0)
+  const optionalRows = [
+    { seg: 'By Day', detail: plural(dayGroups.length, 'day'), on: isMove || includeDay, set: setIncludeDay, locked: isMove, fallback: dayGroups.reduce((s, g) => s + g.photos.length, 0) },
+    { seg: 'By Scene', detail: plural(sceneGroups?.length || 0, 'scene'), on: !isMove && includeScene, set: setIncludeScene, locked: isMove, fallback: sceneTotal },
+    { seg: 'By Person', detail: plural(peopleData?.cards.length || 0, 'person', 'people'), on: !isMove && includePerson, set: setIncludePerson, locked: isMove, fallback: personTotal },
+    { seg: 'Best 20', detail: bestList.length === 0 ? 'not picked yet' : null, on: !isMove && includeBest && bestList.length > 0, set: setIncludeBest, locked: isMove || bestList.length === 0, fallback: bestList.length },
+    { seg: 'By Place', detail: plural(placeGroups.length, 'place'), on: !isMove && includePlace, set: setIncludePlace, locked: isMove, fallback: placeTotal },
+  ]
+  const fixedRows = [
+    { seg: 'Duplicates', name: 'Duplicates' },
+    { seg: 'Blurry', name: 'Blurry' },
+    { seg: 'Unsorted', name: 'Unsorted · HEIC files' },
+    { seg: 'Videos', name: 'Videos' },
+  ]
+  const sortedTotal = dayGroups.reduce((s, g) => s + g.photos.length, 0) + dupCount + blurryCount
+
+  // Motion: a few real thumbnails of the files being written fly into their folder rows.
+  // The sample changes every 8 files, so the animation never slows the writing.
+  const treeRef = useRef(null)
+  const rowRefs = useRef({})
+  const [flyTargets, setFlyTargets] = useState(null)
+
+  // Row positions are measured once when writing starts; the tree doesn't move while it writes.
+  function measureRows() {
+    const centers = {}
+    for (const [seg, el] of Object.entries(rowRefs.current)) {
+      if (el) centers[seg] = el.offsetTop + el.offsetHeight / 2 - 17
+    }
+    setFlyTargets({ centers, startY: (treeRef.current?.offsetHeight || 360) / 3 })
+  }
+  const sampleAt = writing && writeProgress ? Math.floor(writeProgress.done / 8) * 8 : -1
+  const flying = useMemo(() => {
+    if (sampleAt < 0 || !writingTasks) return []
+    const picked = []
+    const seen = new Set()
+    for (const task of writingTasks.slice(sampleAt, sampleAt + 24)) {
+      if (picked.length >= 4) break
+      if (seen.has(task.path) || task.segments[0] === 'Videos' || task.segments[0] === 'Unsorted') continue
+      seen.add(task.path)
+      picked.push({ path: task.path, seg: task.segments[0] })
+    }
+    return picked
+  }, [sampleAt, writingTasks])
+  const flyUrls = useThumbUrls(flying)
+
+  function flyStyle(item, i) {
+    const rowCenter = flyTargets?.centers[item.seg] ?? 60
+    const startY = flyTargets?.startY ?? 120
+    return {
+      top: 0,
+      '--sx': '140px',
+      '--sy': `${startY}px`,
+      '--tx': '-24px',
+      '--ty': `${rowCenter}px`,
+      '--r': `${i % 2 ? 9 : -11}deg`,
+      animationDelay: `${i * 0.6}s`,
+    }
+  }
+
+  const writtenSoFar = writeProgress ? writeProgress.done : 0
+
   return (
-    <section className="review-screen">
-      <div className="results-topbar">
-        <div>
-          <h2>Review &amp; Create folders — {folderName}</h2>
-          <p className="results-summary">
-            Output folder: <code>{folderName}/TripSort Sorted/</code>
-          </p>
-        </div>
-        <div className="review-actions-top">
-          <button type="button" className="secondary-btn" onClick={onBack} disabled={writing}>
-            ← Back to photos
+    <main className="page create-screen">
+      <div className="scan-top">
+        <Logo suffix={folderName} />
+        <div className="scan-top-right">
+          {modeBadge}
+          <button type="button" className="btn btn-ghost" onClick={onBack} disabled={writing}>
+            <Icon name="back" size={18} />
+            Back to photos
           </button>
-          <button type="button" className="secondary-btn" onClick={onStartOver} disabled={writing}>
+          <ThemeToggle />
+          <button type="button" className="btn btn-quiet" onClick={onStartOver} disabled={writing}>
             Start over
           </button>
         </div>
       </div>
 
-      <div className="review-grid">
-        <section className="review-card">
-          <h3>Summary counts</h3>
-          <ul className="review-counts">
-            <li>
-              <span>By Day ({dayGroups.length} days)</span>
-              <strong>{dayGroups.reduce((s, g) => s + g.photos.length, 0).toLocaleString()}</strong>
-            </li>
-            <li>
-              <span>By Scene ({sceneGroups ? sceneGroups.length : 0} scenes)</span>
-              <strong>
-                {(sceneGroups ? sceneGroups.reduce((s, g) => s + g.photos.length, 0) : 0).toLocaleString()}
-              </strong>
-            </li>
-            <li>
-              <span>By Person ({peopleData ? peopleData.cards.length : 0} people)</span>
-              <strong>
-                {(peopleData
-                  ? peopleData.cards.reduce((s, c) => s + c.photos.length, 0)
-                  : 0
-                ).toLocaleString()}
-              </strong>
-            </li>
-            <li>
-              <span>Best 20</span>
-              <strong>{bestList.length.toLocaleString()}</strong>
-            </li>
-            <li>
-              <span>By Place ({placeGroups.length} places)</span>
-              <strong>
-                {placeGroups.reduce((s, g) => s + g.photos.length, 0).toLocaleString()}
-              </strong>
-            </li>
-            <li>
-              <span>Duplicates (always created)</span>
-              <strong>{dupCount.toLocaleString()}</strong>
-            </li>
-            <li>
-              <span>Blurry (always created)</span>
-              <strong>{blurryCount.toLocaleString()}</strong>
-            </li>
-            <li>
-              <span>Unsorted / HEIC (always created)</span>
-              <strong>{counts.heic.toLocaleString()}</strong>
-            </li>
-            <li>
-              <span>Videos (always created)</span>
-              <strong>{counts.videos.toLocaleString()}</strong>
-            </li>
-          </ul>
+      <h1 className="create-title">Ready to sort {formatCount(sortedTotal)} photos</h1>
+      <p className="create-lede">
+        This is what will appear inside your <strong>{folderName}</strong> folder.
+      </p>
 
-          <div className="review-breakdowns">
-            {dayGroups.length > 0 && (
-              <details>
-                <summary>Per-day breakdown ({dayGroups.length})</summary>
-                <ul>
-                  {dayGroups.map((g) => (
-                    <li key={g.dateKey}>
-                      {dayLabel(g.day, g.date)} — {g.photos.length}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            {sceneGroups && sceneGroups.length > 0 && (
-              <details>
-                <summary>Per-scene breakdown ({sceneGroups.length})</summary>
-                <ul>
-                  {sceneGroups.map((g) => (
-                    <li key={g.key}>
-                      {g.title} — {g.photos.length}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            {peopleData && peopleData.cards.length > 0 && (
-              <details>
-                <summary>Per-person breakdown ({peopleData.cards.length})</summary>
-                <ul>
-                  {peopleData.cards.map((c) => (
-                    <li key={c.person.personId}>
-                      {c.person.name} — {c.photos.length} photos ({c.person.faceCount} faces)
-                    </li>
-                  ))}
-                </ul>
-              </details>
+      <div className="create-layout">
+        <section className="card tree-card" ref={treeRef} aria-label="Folders that will be created">
+          <div className="tree-head">
+            <Icon name="folder" size={20} />
+            TripSort Sorted
+            {(writing || writeResult) && (
+              <span className="tree-written" aria-live="polite">
+                Written {formatCount(writtenSoFar)} of {formatCount(writeProgress?.total)}
+              </span>
             )}
           </div>
+          {optionalRows.map((row) => (
+            <label
+              key={row.seg}
+              ref={(el) => (rowRefs.current[row.seg] = el)}
+              className={['tree-row', !row.on && 'is-off', writing && row.on && 'is-writing'].filter(Boolean).join(' ')}
+            >
+              <input
+                type="checkbox"
+                checked={row.on}
+                disabled={row.locked || writing}
+                onChange={(e) => row.set(e.target.checked)}
+              />
+              <span className="tree-name">
+                {row.seg}
+                {(row.detail || (isMove && row.seg !== 'By Day')) && (
+                  <span className="muted"> · {isMove && row.seg !== 'By Day' ? 'skipped in Move mode' : row.detail}</span>
+                )}
+              </span>
+              <span className="tree-count">{formatCount(planCounts[row.seg] ?? row.fallback)}</span>
+            </label>
+          ))}
+          {fixedRows.map((row) => (
+            <div
+              key={row.seg}
+              ref={(el) => (rowRefs.current[row.seg] = el)}
+              className={writing ? 'tree-row is-fixed is-writing' : 'tree-row is-fixed'}
+            >
+              <span className="tree-name">{row.name}</span>
+              <span className="tree-count">{formatCount(planCounts[row.seg] || 0)}</span>
+            </div>
+          ))}
+          {flying.map((item, i) =>
+            flyUrls[item.path] ? (
+              <img key={`${sampleAt}-${item.path}`} className="write-print" src={flyUrls[item.path]} alt="" style={flyStyle(item, i)} />
+            ) : null,
+          )}
         </section>
 
-        <section className="review-card">
-          <h3>Export settings</h3>
+        <div className="create-side">
+          <section className="card">
+            <fieldset className="mode-fieldset" disabled={writing}>
+              <legend>How</legend>
+              <label className={mode === 'copy' ? 'mode-card is-checked' : 'mode-card'}>
+                <input type="radio" name="export-mode" checked={mode === 'copy'} onChange={() => handleModeChange('copy')} />
+                <span>
+                  <strong>Copy (recommended)</strong>
+                  <span>Your originals stay exactly where they are.</span>
+                </span>
+              </label>
+              <label className={mode === 'move' ? 'mode-card is-checked' : 'mode-card'}>
+                <input type="radio" name="export-mode" checked={mode === 'move'} onChange={() => handleModeChange('move')} />
+                <span>
+                  <strong>Move</strong>
+                  <span>One folder per photo. Originals are deleted after a size check.</span>
+                </span>
+              </label>
+            </fieldset>
+          </section>
 
-          <fieldset className="review-fieldset" disabled={writing}>
-            <legend>Mode</legend>
-            <label className="radio-row">
-              <input
-                type="radio"
-                name="export-mode"
-                checked={mode === 'copy'}
-                onChange={() => handleModeChange('copy')}
-              />
-              <span>Copy (recommended — originals stay untouched)</span>
-            </label>
-            <label className="radio-row">
-              <input
-                type="radio"
-                name="export-mode"
-                checked={mode === 'move'}
-                onChange={() => handleModeChange('move')}
-              />
-              <span>Move (one folder per photo, deletes originals after size check)</span>
-            </label>
-          </fieldset>
-
-          <fieldset className="review-fieldset" disabled={writing}>
-            <legend>Folders to create</legend>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={mode === 'move' || includeDay}
-                disabled={mode === 'move'}
-                onChange={(e) => setIncludeDay(e.target.checked)}
-              />
-              <span>By Day</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={mode === 'copy' && includeScene}
-                disabled={mode === 'move'}
-                onChange={(e) => setIncludeScene(e.target.checked)}
-              />
-              <span>By Scene {mode === 'move' && '(skipped in Move mode)'}</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={mode === 'copy' && includePerson}
-                disabled={mode === 'move'}
-                onChange={(e) => setIncludePerson(e.target.checked)}
-              />
-              <span>By Person {mode === 'move' && '(skipped in Move mode)'}</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={mode === 'copy' && includeBest && bestList.length > 0}
-                disabled={mode === 'move' || bestList.length === 0}
-                onChange={(e) => setIncludeBest(e.target.checked)}
-              />
-              <span>
-                Best 20 {mode === 'move' ? '(skipped in Move mode)' : bestList.length === 0 && '(not picked yet)'}
-              </span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={mode === 'copy' && includePlace}
-                disabled={mode === 'move'}
-                onChange={(e) => setIncludePlace(e.target.checked)}
-              />
-              <span>By Place {mode === 'move' && '(skipped in Move mode)'}</span>
-            </label>
-            <p className="review-note">
-              Duplicates, Blurry, Unsorted, and Videos are always created.
-            </p>
-          </fieldset>
-
-          <div className="size-summary">
-            <span>
-              {plan.tasks.length.toLocaleString()} file {mode === 'move' ? 'moves' : 'copies'} ·{' '}
+          <section className="card">
+            <div className="size-line">
+              <span>{isMove ? 'Will be moved' : 'Will be copied'}</span>
+              <strong>{plural(plan.tasks.length, 'file')}</strong>
+            </div>
+            <div className="size-line">
+              <span>Total size</span>
               <strong>{formatBytes(plan.totalBytes)}</strong>
-            </span>
-          </div>
+            </div>
+          </section>
 
           {plan.totalBytes > FIVE_GB && (
-            <p className="warning">
-              Warning: total size to copy exceeds 5 GB ({formatBytes(plan.totalBytes)}). Make sure
-              you have enough free disk space.
+            <p className="banner banner-warn">
+              <Icon name="info" size={18} />
+              <span>
+                This is more than 5 GB ({formatBytes(plan.totalBytes)}). Make sure the disk has enough free space.
+              </span>
             </p>
           )}
 
-          {error && <p className="warning">{error}</p>}
+          {error && <p className="banner banner-error">{error}</p>}
 
           {writing ? (
-            <div className="pass-banner">
-              <div className="pass-banner-head">
-                <span>Writing files…</span>
-                <span className="progress-text">
-                  {writeProgress?.done.toLocaleString()} / {writeProgress?.total.toLocaleString()}
-                </span>
+            <div>
+              <div
+                className="bar"
+                role="progressbar"
+                aria-label="Files written"
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div className="bar-fill" style={{ width: `${pct}%` }} />
               </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div>
-                <button type="button" className="secondary-btn" onClick={handleCancelWrite}>
-                  Cancel
-                </button>
-              </div>
+              <button type="button" className="btn btn-ghost btn-block" style={{ marginTop: 14 }} onClick={handleCancelWrite}>
+                Cancel
+              </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={handleCreateFolders}
-              disabled={plan.tasks.length === 0 || movedDone}
-            >
-              Create folders
-            </button>
+            !writeResult && (
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg btn-block"
+                  onClick={handleCreateFolders}
+                  disabled={plan.tasks.length === 0 || movedDone}
+                >
+                  <Icon name="folder" size={20} />
+                  Create folders
+                </button>
+                <p className="create-note">Chrome will ask once for permission to write to this folder.</p>
+              </div>
+            )
           )}
 
           {movedDone && (
-            <p className="warning">Originals were moved. Choose the folder again or Start over.</p>
+            <p className="banner banner-warn">
+              <span>Originals were moved. Choose the folder again or Start over.</span>
+            </p>
           )}
 
           {writeResult && (
-            <div className="write-result">
-              <p className="done-banner">
-                {writeResult.cancelled ? 'Cancelled' : 'Done'} —{' '}
-                {writeResult.written.toLocaleString()} files written
-                {writeResult.alreadyThere > 0
-                  ? `, ${writeResult.alreadyThere.toLocaleString()} already there`
-                  : ''}{' '}
-                to TripSort Sorted
+            <section className="card done-card" aria-live="polite">
+              <h3>
+                {writeResult.cancelled
+                  ? `Cancelled after ${plural(writeResult.written, 'file')}`
+                  : `Done! ${plural(writeResult.written, 'file')} written`}
+              </h3>
+              <p>
+                Open <code>{folderName}/TripSort Sorted/</code> in Finder or File Explorer.
+                {writeResult.alreadyThere > 0 && ` ${formatCount(writeResult.alreadyThere)} were already there.`}
               </p>
               {writeResult.failures.length > 0 && (
-                <div className="warning">
-                  <strong>{writeResult.failures.length} files failed:</strong>
-                  <ul>
-                    {writeResult.failures.map((f, idx) => (
-                      <li key={`${f.path}-${idx}`}>
-                        <code>{f.path}</code>: {f.reason}
-                      </li>
-                    ))}
-                  </ul>
+                <div className="banner banner-error">
+                  <span>
+                    <strong>{plural(writeResult.failures.length, 'file')} failed:</strong>
+                    <ul>
+                      {writeResult.failures.map((f, idx) => (
+                        <li key={`${f.path}-${idx}`}>
+                          <code>{f.path}</code>: {f.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </span>
                 </div>
               )}
-            </div>
+              <div className="btn-row" style={{ marginTop: 16 }}>
+                {!movedDone && (
+                  <button type="button" className="btn btn-ghost" onClick={handleCreateFolders}>
+                    Write again
+                  </button>
+                )}
+                <button type="button" className="btn btn-quiet" onClick={onBack}>
+                  Back to photos
+                </button>
+              </div>
+            </section>
           )}
-        </section>
+        </div>
       </div>
-    </section>
+    </main>
   )
 }

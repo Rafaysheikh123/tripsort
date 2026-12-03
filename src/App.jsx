@@ -1,16 +1,23 @@
 // Screens and app state for TripSort.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
+import ConnectGemini from './components/ConnectGemini.jsx'
 import FolderPicker from './components/FolderPicker.jsx'
+import GeminiJobScreen from './components/GeminiJobScreen.jsx'
+import ModeBadge from './components/ModeBadge.jsx'
+import ModeScreen from './components/ModeScreen.jsx'
 import PhotoGrid from './components/PhotoGrid.jsx'
 import ProgressBar from './components/ProgressBar.jsx'
 import ReviewScreen from './components/ReviewScreen.jsx'
+import SendConfirm from './components/SendConfirm.jsx'
+import useGemini from './components/useGemini.js'
 import { pickBestPhotos } from './lib/best.js'
 import { DEFAULT_FACE_EPS } from './lib/cluster.js'
 import { buildDayGroups } from './lib/days.js'
 import {
   clearAll,
   putPeople,
+  patchPhotos,
   putPhotos,
   replacePeople,
   setMeta,
@@ -19,7 +26,8 @@ import {
 import { buildPeopleViewData, clusterStoredFaces } from './lib/facePass.js'
 import { ensureReadWritePermission } from './lib/fs.js'
 import { loadSavedState, runPipeline } from './lib/pipeline.js'
-import { buildPlaceGroups, loadPlaceNames } from './lib/places.js'
+import { GEMINI_PHOTO_FIELDS, addPlaceGuesses, planGemini } from './lib/geminiPass.js'
+import { UNKNOWN_PLACE, buildPlaceGroups, cellKey, loadPlaceNames } from './lib/places.js'
 import {
   DEFAULT_BLUR_THRESHOLD,
   applyBlurThreshold,
@@ -68,6 +76,9 @@ export default function App() {
   const [isPaused, setIsPaused] = useState(false)
   const [isPausing, setIsPausing] = useState(false)
   const [error, setError] = useState(null)
+  const [pendingHandle, setPendingHandle] = useState(null)
+  const [pickedMode, setPickedMode] = useState('gpu')
+  const [geminiDue, setGeminiDue] = useState(0)
 
   const abortRef = useRef(null)
   const pauseRequestedRef = useRef(false)
@@ -79,12 +90,71 @@ export default function App() {
   const hasScenesRef = useRef(false)
   const hasQualityRef = useRef(false)
   const hasFacesRef = useRef(false)
+  // Latest values for the Gemini runner, which works outside React's render.
+  const photosRef = useRef([])
+  const dayGroupsRef = useRef([])
+  const blurThresholdRef = useRef(DEFAULT_BLUR_THRESHOLD)
+  const placeNamesRef = useRef({})
+  useEffect(() => {
+    photosRef.current = scannedPhotos
+    dayGroupsRef.current = scanResult?.groups || []
+    blurThresholdRef.current = blurThreshold
+    placeNamesRef.current = placeNames
+  }, [scannedPhotos, scanResult, blurThreshold, placeNames])
+
+  // Gemini answers land photo by photo: save them and rebuild the folders.
+  function applyPhotoChanges(changed) {
+    const byPath = new Map(changed.map((p) => [p.path, p]))
+    const updated = photosRef.current.map((p) => byPath.get(p.path) || p)
+    photosRef.current = updated
+    setScannedPhotos(updated)
+    syncDerivedViews(updated)
+    patchPhotos(changed, GEMINI_PHOTO_FIELDS)
+  }
+
+  const gemini = useGemini({
+    getPhotos: () => photosRef.current,
+    getDayGroups: () => dayGroupsRef.current,
+    getBlurThreshold: () => blurThresholdRef.current,
+    placeName: (photo) => placeNamesRef.current[cellKey(photo.gps)] || null,
+    applyPhotoChanges,
+  })
+  const geminiOn = gemini.mode !== 'gpu'
+
+  // After the laptop passes finish (or a mode switch), plan the Gemini work and ask first.
+  useEffect(() => {
+    if (geminiDue) gemini.prepare()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geminiDue])
+
+  // A long Gemini job opens the Gemini analysis screen.
+  const runIsLong = gemini.run?.long && gemini.run?.status === 'running'
+  const [jobShownFor, setJobShownFor] = useState(null)
+  if (runIsLong && gemini.run.startedAt !== jobShownFor) {
+    setJobShownFor(gemini.run.startedAt)
+    if (screen === 'grid' || screen === 'scanning') setScreen('gemini')
+  }
 
   // By Place groups follow the photos (blur, duplicates) and any looked-up place names.
+  const placeAnswers = gemini.answers.place
+  const placeAnswerCount = placeAnswers.size
   const placeGroups = useMemo(
-    () => buildPlaceGroups(scannedPhotos, placeNames),
-    [scannedPhotos, placeNames],
+    () => {
+      const groups = buildPlaceGroups(scannedPhotos, placeNames)
+      return geminiOn ? addPlaceGuesses(groups, placeAnswers, UNKNOWN_PLACE) : groups
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scannedPhotos, placeNames, geminiOn, placeAnswerCount],
   )
+
+  // Best 20: Gemini's rerank of the laptop's top 60 when it exists, otherwise the laptop's pick.
+  const geminiBest = gemini.answers.trip.get('best')
+  const shownBest = useMemo(() => {
+    if (!geminiOn || !geminiBest || !bestPhotos) return bestPhotos
+    const byPath = new Map(scannedPhotos.filter((p) => p.status === 'scanned' && !p.isBlurry && (p.dupGroup == null || p.isBestInDup)).map((p) => [p.path, p]))
+    const picks = geminiBest.paths.map((path) => byPath.get(path)).filter(Boolean)
+    return picks.length ? picks.sort((a, b) => a.takenAt - b.takenAt) : bestPhotos
+  }, [geminiOn, geminiBest, bestPhotos, scannedPhotos])
 
   // Best 20 needs CLIP embeddings (scenes) and the blur + duplicate pass, so it waits for both.
   const bestReady = Boolean(sceneGroups && dupGroups)
@@ -121,6 +191,7 @@ export default function App() {
       loadPlaceNames()
         .then((names) => !cancelled && setPlaceNames(names))
         .catch(() => {})
+      gemini.loadSaved().catch(() => {})
       const saved = await loadSavedState()
       if (cancelled || saved.status === 'empty') return
 
@@ -156,6 +227,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   async function startPipelineRun(pickedHandle, { resume }) {
@@ -203,6 +275,7 @@ export default function App() {
       setScreen('scanning')
     }
 
+    let passFailed = false
     const run = (async () => {
       try {
         if (prevTask) await prevTask.catch(() => {})
@@ -216,7 +289,6 @@ export default function App() {
           onDayReady: (res) => {
             if (generation !== generationRef.current) return
             setScanResult(res)
-            setScreen('grid')
           },
           onSceneProgress: setSceneProgress,
           onModelProgress: setModelProgress,
@@ -245,11 +317,14 @@ export default function App() {
             setPeople(res.people)
             setFaceEps(res.faceEps)
             setFacesEdited(res.facesEdited)
+            setScannedPhotos(res.scannedPhotos)
+            syncDerivedViews(res.scannedPhotos)
             setPeopleData(buildPeopleViewData(res.scannedPhotos, res.faces, res.people))
             setFaceProgress(null)
           },
           onPassError: (errInfo) => {
             if (generation !== generationRef.current) return
+            passFailed = true
             setFailedPass(errInfo)
             setSceneProgress(null)
             setModelProgress(null)
@@ -262,6 +337,11 @@ export default function App() {
         if (outcome?.paused) {
           setIsPausing(false)
           setIsPaused(true)
+        } else if (!passFailed) {
+          // Every step is done: the Scanning screen hands over to the folder dashboard,
+          // and in a Gemini mode the Gemini work is planned (and confirmed) next.
+          setScreen((s) => (s === 'scanning' ? 'grid' : s))
+          setGeminiDue((n) => n + 1)
         }
       } catch (err) {
         if (controller.signal.aborted || generation !== generationRef.current) return
@@ -488,6 +568,9 @@ export default function App() {
     pauseRequestedRef.current = false
     abortRef.current?.abort()
     abortRef.current = null
+    gemini.stop()
+    gemini.clearRun()
+    setPendingHandle(null)
     const pendingTask = taskPromiseRef.current
     taskPromiseRef.current = null
     hasScenesRef.current = false
@@ -527,28 +610,135 @@ export default function App() {
     await clearAll()
   }
 
+  // Starts a fresh scan with the mode chosen on the Choose AI mode screen.
+  function startWithMode(handle, mode, chosenTasks) {
+    gemini.persistMode(mode, chosenTasks || gemini.tasks)
+    setPendingHandle(null)
+    startPipelineRun(handle, { resume: false })
+  }
+
+  // Counts for the Connect Gemini dialog: exact after a scan, rough before one.
+  function connectCounts() {
+    const photos = scannedPhotos
+    if (!photos.length) {
+      return {
+        story: '20 photos + 3 per day',
+        scenes: 'only unsure ones',
+        places: '1 per day and scene',
+        chips: 'uses Best 20',
+        captionAll: 'every photo',
+      }
+    }
+    const countFor = (taskSet) =>
+      planGemini({ mode: gemini.connect?.mode || 'hybrid', tasks: taskSet, photos, dayGroups: scanResult?.groups || [], blurThreshold, answers: gemini.answers })
+        .reduce((n, step) => n + step.photos.length + (step.pool ? 60 : 0), 0)
+    const only = (id) => ({ story: false, scenes: false, places: false, chips: false, captionAll: false, [id]: true })
+    const fmt = (n) => (n === 0 ? 'nothing left' : `about ${n.toLocaleString()} photos`)
+    return {
+      story: fmt(countFor(only('story'))),
+      scenes: fmt(countFor(only('scenes'))),
+      places: fmt(countFor(only('places'))),
+      chips: 'uses Best 20',
+      captionAll: fmt(countFor(only('captionAll'))),
+      total: (taskSet) => countFor(taskSet),
+    }
+  }
+
+  const modeBadge = (
+    <ModeBadge
+      key={gemini.keyVersion}
+      mode={gemini.mode}
+      onModeChange={gemini.setMode}
+      onConnect={() => gemini.openConnect('run')}
+      onRemoveKey={gemini.removeKey}
+    />
+  )
+
+  const geminiProps = {
+    mode: gemini.mode,
+    answers: gemini.answers,
+    run: gemini.run,
+    modeBadge,
+    onConnectGemini: () => gemini.openConnect('run'),
+    onImprove: (paths) => gemini.prepare({ only: new Set(paths) }),
+    onResumeGemini: () => gemini.prepare(),
+    onStopGemini: gemini.stop,
+    onShowGemini: () => setScreen('gemini'),
+    onDismissGemini: gemini.clearRun,
+    onRewriteStory: gemini.rewriteStory,
+  }
+
   return (
-    <main className={screen === 'grid' || screen === 'review' ? 'app app-wide' : 'app'}>
+    <>
       {screen === 'picker' && (
         <FolderPicker
           isSupported={isSupported}
           resumeInfo={resumeInfo}
           error={error}
-          onFolderPicked={(handle) => startPipelineRun(handle, { resume: false })}
+          onFolderPicked={(handle) => {
+            setPendingHandle(handle)
+            setPickedMode('gpu')
+            setScreen('mode')
+          }}
           onResumeScan={(handle) => startPipelineRun(handle, { resume: true })}
           onStartFresh={handleStartOver}
           onError={setError}
+        />
+      )}
+      {screen === 'mode' && pendingHandle && (
+        <ModeScreen
+          folderName={pendingHandle.name}
+          mode={pickedMode}
+          onModeChange={setPickedMode}
+          onBack={() => {
+            setPendingHandle(null)
+            setScreen('picker')
+          }}
+          onNext={() => {
+            if (pickedMode === 'gpu') startWithMode(pendingHandle, 'gpu')
+            else gemini.openConnect('scan', pickedMode)
+          }}
         />
       )}
       {screen === 'scanning' && (
         <ProgressBar
           folderName={folderName}
           progress={progress}
+          scanResult={scanResult}
+          sceneGroups={sceneGroups}
+          dupGroups={dupGroups}
+          peopleData={peopleData}
+          sceneProgress={sceneProgress}
+          modelProgress={modelProgress}
+          qualityProgress={qualityProgress}
+          faceProgress={faceProgress}
+          clipDevice={clipDevice}
+          faceBackend={faceBackend}
           isPaused={isPaused}
           isPausing={isPausing}
+          failedPass={failedPass}
+          modeBadge={modeBadge}
           onPause={handlePause}
           onResume={handleResumeInSession}
+          onRetry={handleResumeInSession}
           onStartOver={handleStartOver}
+          onViewSorted={() => setScreen('grid')}
+        />
+      )}
+      {screen === 'gemini' && gemini.run && (
+        <GeminiJobScreen
+          run={gemini.run}
+          modeBadge={modeBadge}
+          onStop={gemini.stop}
+          onSwitchHybrid={gemini.mode === 'api' || gemini.tasks.captionAll ? () => {
+            gemini.stop()
+            gemini.persistMode('hybrid', { ...gemini.tasks, captionAll: false })
+            setGeminiDue((n) => n + 1)
+          } : null}
+          onKeepUsing={() => setScreen(scanResult ? 'grid' : 'picker')}
+          onTryNow={gemini.tryNow}
+          onFinishOnLaptop={gemini.finishOnLaptop}
+          onResume={() => gemini.prepare()}
         />
       )}
       {screen === 'grid' && scanResult && (
@@ -561,7 +751,7 @@ export default function App() {
           peopleData={peopleData}
           dupGroups={dupGroups}
           blurryPhotos={blurryPhotos}
-          bestPhotos={bestReady ? bestPhotos : null}
+          bestPhotos={bestReady ? shownBest : null}
           placeGroups={placeGroups}
           placeNames={placeNames}
           blurThreshold={blurThreshold}
@@ -578,6 +768,7 @@ export default function App() {
           isPausing={isPausing}
           canResume={Boolean(dirHandle)}
           failedPass={failedPass}
+          gemini={geminiProps}
           onBlurThresholdChange={handleBlurThresholdChange}
           onFaceEpsChange={handleFaceEpsChange}
           onRegroupFaces={handleRegroupFaces}
@@ -590,6 +781,7 @@ export default function App() {
           onPause={handlePause}
           onResume={handleResumeInSession}
           onRetryPass={handleResumeInSession}
+          onShowProgress={() => setScreen('scanning')}
           onOpenReview={() => setScreen('review')}
           onStartOver={handleStartOver}
         />
@@ -603,7 +795,7 @@ export default function App() {
           peopleData={peopleData}
           dupGroups={dupGroups}
           blurryPhotos={blurryPhotos}
-          bestPhotos={bestReady ? bestPhotos : null}
+          bestPhotos={bestReady ? shownBest : null}
           placeGroups={placeGroups}
           counts={scanResult.counts}
           blurThreshold={blurThreshold}
@@ -613,10 +805,49 @@ export default function App() {
           faces={faces}
           people={people}
           scannedPhotos={scannedPhotos}
+          modeBadge={modeBadge}
           onBack={() => setScreen('grid')}
           onStartOver={handleStartOver}
         />
       )}
-    </main>
+
+      {gemini.connect && (
+        <ConnectGemini
+          mode={gemini.connect.mode}
+          tasks={gemini.tasks}
+          counts={connectCounts()}
+          connectLabel={gemini.connect.reason === 'scan' ? 'Connect and start scanning' : 'Connect'}
+          onClose={gemini.closeConnect}
+          onSkip={() => {
+            const reason = gemini.connect.reason
+            gemini.closeConnect()
+            if (reason === 'scan' && pendingHandle) startWithMode(pendingHandle, 'gpu')
+          }}
+          onConnect={(chosen) => {
+            const reason = gemini.connect.reason
+            const mode = gemini.connected(chosen)
+            if (reason === 'scan' && pendingHandle) startWithMode(pendingHandle, mode, chosen)
+          }}
+        />
+      )}
+      {gemini.confirm && (
+        <SendConfirm
+          count={gemini.confirm.count}
+          textOnly={gemini.confirm.textOnly}
+          long={gemini.confirm.long}
+          onCancel={gemini.cancelConfirm}
+          onSend={() => gemini.start(gemini.confirm.steps, { long: gemini.confirm.long })}
+          onOnlyUnsure={
+            gemini.mode === 'api' || gemini.tasks.captionAll
+              ? () => {
+                  gemini.cancelConfirm()
+                  gemini.persistMode('hybrid', { ...gemini.tasks, captionAll: false })
+                  setGeminiDue((n) => n + 1)
+                }
+              : null
+          }
+        />
+      )}
+    </>
   )
 }

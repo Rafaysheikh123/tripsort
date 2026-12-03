@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Best 20 and trip story</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F11}
+a{color:#F5A524}a:hover{color:#FFC35C}
+@keyframes rise{0%{transform:translateY(18px) scale(.94);opacity:0}100%{transform:none;opacity:1}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="min-height: 1040px; background: #0E0F11; color: #EDEDEA; font-family: Inter, system-ui, sans-serif">
+<div style="max-width: 1240px; margin: 0 auto; padding: 28px 32px 56px; box-sizing: border-box">
+
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+<div style="display: flex; align-items: center; gap: 10px">
+<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="7" width="18" height="16" rx="3" fill="none" stroke="#F5A524" stroke-width="2"></rect><rect x="7" y="3" width="18" height="16" rx="3" fill="#F5A524"></rect></svg>
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px">TripSort</span>
+<span style="color: #8A8A85; font-size: 15px; margin-left: 8px">/ Highlights</span>
+</div>
+<span style="display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: #221C10; color: #F8D58B; font-size: 13px; font-weight: 500">Laptop + Gemini · key ends in 4f2a</span>
+</div>
+
+<div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-top: 36px; flex-wrap: wrap">
+<div>
+<h1 style="font-family: 'Space Grotesk', sans-serif; font-size: 44px; letter-spacing: -0.02em; margin: 0">Best 20 of the trip</h1>
+<p style="font-size: 16px; color: #B4B4AE; margin: 8px 0 0">Picked on your laptop: sharp, no repeats, spread across all 6 days. Captions by Gemini.</p>
+</div>
+<button type="button" style="height: 48px; padding: 0 20px; border-radius: 12px; border: 1px solid #2A2C31; background: #16171A; color: #EDEDEA; font: 500 15px Inter, sans-serif">Save as Best 20 folder</button>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; margin-top: 28px">
+<div style="flex: 999 1 560px; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{tiles}}" as="t" hint-placeholder-count="12">
+<figure style="{{t.style}}">
+<div style="{{t.img}}"></div>
+<figcaption style="font-size: 13px; color: #B4B4AE; line-height: 1.4; margin-top: 8px">{{t.cap}}</figcaption>
+</figure>
+</sc-for>
+</div>
+
+<aside style="flex: 1 1 340px; min-width: 0; background: #16171A; border: 1px solid #24262B; border-radius: 24px; padding: 26px; align-self: flex-start">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<span style="font-size: 13px; font-weight: 600; color: #F5A524">Trip story</span>
+<span style="font-size: 12px; color: #8A8A85">Written by Gemini from your Best 20</span>
+</div>
+<h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 26px; margin: 12px 0 0">Six days of salt, spice and sunsets</h2>
+<p style="font-size: 15px; line-height: 1.65; color: #D6D6D1; margin: 14px 0 0">[Sample text] Day 1 started with wet sand at Calangute and ended over a plate of prawn curry. Day 2 climbed the walls of Fort Aguada, and Day 3 chased the spray at Dudhsagar. By the last evening, the group photo on the beach said it all.</p>
+<div style="display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap">
+<button type="button" style="height: 44px; padding: 0 16px; border-radius: 12px; border: 0; background: #F5A524; color: #16120A; font: 600 14px Inter, sans-serif">Copy story</button>
+<button type="button" style="height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid #2A2C31; background: transparent; color: #EDEDEA; font: 500 14px Inter, sans-serif">Write again</button>
+<button type="button" style="height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid #2A2C31; background: transparent; color: #EDEDEA; font: 500 14px Inter, sans-serif">Shorter</button>
+</div>
+<div style="margin-top: 22px; padding: 14px; border-radius: 14px; background: #111214; border: 1px dashed #2A2C31; font-size: 14px; line-height: 1.5; color: #B4B4AE">On "On this laptop" mode this card shows a <span style="color: #F5A524">Connect Gemini to write a trip story</span> button instead. Best 20 itself still works without a key.</div>
+</aside>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const c = ['#2E6A8E','#C46A3C','#3F7F6A','#E2C08D','#8B5E4A','#6E6A5C','#1F3B57','#D98A4E','#3B83B0','#A0715B','#2B2346','#5FA3C9'];
+    const caps = ['Sunrise on an empty Calangute beach','Prawn curry at a beach shack','Palm trail near the hotel','Golden hour over the sea','The whole group at Fort Aguada','Old Goa church facade','Night lights at the market','Dudhsagar falls in mist','Boat ride on the Mandovi','Rafay at the fort walls','Fireworks on the last night','Waves at Anjuna'];
+    const tiles = c.map((col, i) => ({
+      style: 'margin:0;animation:rise .45s cubic-bezier(.2,.8,.2,1) both;animation-delay:' + (i * 40) + 'ms',
+      img: 'aspect-ratio:4/3;border-radius:12px;background:' + col,
+      cap: caps[i]
+    }));
+    return { tiles };
+  }
+}
+</script>
+</body>
+</html>

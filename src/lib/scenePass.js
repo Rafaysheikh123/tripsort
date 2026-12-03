@@ -222,6 +222,7 @@ export async function runScenePass({
 
         if (signal?.aborted) return null
 
+        let recent = []
         if (thumbItems.length > 0) {
           const embedded = await callWorker('embedImages', thumbItems)
           const batchMs = Math.round(performance.now() - batchStart)
@@ -248,6 +249,7 @@ export async function runScenePass({
           if (signal?.aborted) return null
           await putPhotos(updatedPhotos)
           if (signal?.aborted) return null
+          recent = updatedPhotos.slice(0, 6).map((p) => ({ path: p.path, scene: p.scene }))
         }
 
         const done = alreadyDone + start + batch.length
@@ -257,6 +259,8 @@ export async function runScenePass({
           done,
           total,
           progressText: eta.recordBatch(batch.length, batchMs, done),
+          // The photos just labelled, for the "Just labelled" card on the Scanning screen.
+          recent,
         })
 
         if (shouldPause?.()) {

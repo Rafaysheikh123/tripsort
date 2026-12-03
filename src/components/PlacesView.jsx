@@ -1,15 +1,14 @@
-// By Place tab (Phase 7c): photos grouped by GPS area; names are looked up only on request.
+// Banner on By Place folders (Phase 7c): photos are grouped by GPS area; names are looked up only on request.
 import { useEffect, useRef, useState } from 'react'
 import { UNKNOWN_PLACE, cellsWithoutNames, lookUpPlaceNames } from '../lib/places.js'
-import { GroupSummary } from './AiSummary.jsx'
-import BudgetedGroupList from './GroupList.jsx'
+import { Icon } from './ui.jsx'
 
 export default function PlacesView({ placeGroups, placeNames, onPlaceNames }) {
   const [lookup, setLookup] = useState(null)
   const [message, setMessage] = useState(null)
   const abortRef = useRef(null)
 
-  // Leaving the tab stops the lookup, so two lookups can never run at the same time.
+  // Leaving the place folders stops the lookup, so two lookups can never run at the same time.
   useEffect(() => () => abortRef.current?.abort(), [])
 
   const missing = cellsWithoutNames(placeGroups, placeNames)
@@ -38,46 +37,30 @@ export default function PlacesView({ placeGroups, placeNames, onPlaceNames }) {
     }
   }
 
-  if (placeGroups.length === 0) {
-    return <p className="empty-state">No sorted photos yet.</p>
-  }
-
   return (
     <div className="places-view">
-      <div className="blur-controls">
+      <div className="banner banner-info">
+        <Icon name="pin" size={18} />
         <span>
           {gpsPhotos > 0
-            ? `${gpsPhotos.toLocaleString()} photos with GPS in ${areaCount} ${areaCount === 1 ? 'area' : 'areas'} of about 1 km`
+            ? `${gpsPhotos.toLocaleString()} photos with GPS in ${areaCount} ${areaCount === 1 ? 'area' : 'areas'} of about 1 km.`
             : 'None of these photos have GPS, so they are all under Unknown place.'}
+          {lookup && ` Looking up place names… ${lookup.done} / ${lookup.total}`}
         </span>
         {lookup ? (
-          <>
-            <span className="day-count">
-              Looking up place names… {lookup.done} / {lookup.total}
-            </span>
-            <button type="button" className="secondary-btn" onClick={() => abortRef.current?.abort()}>
-              Stop
-            </button>
-          </>
+          <button type="button" className="btn btn-ghost" onClick={() => abortRef.current?.abort()}>
+            Stop
+          </button>
         ) : (
           missing.length > 0 && (
-            <button type="button" onClick={handleLookUp}>
+            <button type="button" className="btn btn-ghost" onClick={handleLookUp}>
               Look up place names (sends only map coordinates, never photos)
             </button>
           )
         )}
       </div>
 
-      {message && <p className="warning">{message}</p>}
-
-      <GroupSummary groups={gpsGroups} kind="place" noun="a place" placeNames={placeNames} />
-
-      <BudgetedGroupList
-        key={Object.keys(placeNames).length}
-        groups={placeGroups}
-        getKey={(g) => g.key}
-        getTitle={(g) => g.title}
-      />
+      {message && <p className="banner banner-error">{message}</p>}
 
       {hasNames && (
         <p className="osm-credit">

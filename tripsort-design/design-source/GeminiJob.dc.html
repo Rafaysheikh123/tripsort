@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gemini job progress</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F11}
+a{color:#F5A524}a:hover{color:#FFC35C}
+.up{position:absolute;bottom:0;width:30px;height:22px;border-radius:4px;border:2px solid #EDEDEA;opacity:0;animation:up 3.6s ease-in infinite}
+@keyframes up{0%{transform:translateY(0) rotate(var(--r));opacity:0}15%{opacity:1}80%{transform:translateY(-74px) rotate(0) scale(.5);opacity:1}100%{transform:translateY(-84px) scale(.2);opacity:0}}
+@media (prefers-reduced-motion: reduce){.up{animation:none;opacity:1}}
+</style>
+</helmet>
+<div style="min-height: 1000px; background: #0E0F11; color: #EDEDEA; font-family: Inter, system-ui, sans-serif">
+<div style="max-width: 1240px; margin: 0 auto; padding: 28px 32px 56px; box-sizing: border-box">
+
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+<div style="display: flex; align-items: center; gap: 10px">
+<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="7" width="18" height="16" rx="3" fill="none" stroke="#F5A524" stroke-width="2"></rect><rect x="7" y="3" width="18" height="16" rx="3" fill="#F5A524"></rect></svg>
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px">TripSort</span>
+<span style="color: #8A8A85; font-size: 15px; margin-left: 8px">/ Gemini analysis</span>
+</div>
+<span style="padding: 8px 14px; border-radius: 999px; background: #221C10; color: #F8D58B; font-size: 13px; font-weight: 500">Gemini for every photo · key ends in 4f2a</span>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; margin-top: 36px">
+<div style="flex: 999 1 600px; min-width: 0; background: #16171A; border: 1px solid #24262B; border-radius: 24px; padding: 32px">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap">
+<div>
+<div style="font-size: 14px; color: #8A8A85">Sending small thumbnails to Gemini</div>
+<div style="display: flex; align-items: baseline; gap: 12px; margin-top: 8px; flex-wrap: wrap"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 64px; font-weight: 700; letter-spacing: -0.03em; line-height: 1">5,120</span><span style="font-size: 20px; color: #8A8A85">of 16,284 analysed</span></div>
+</div>
+<div aria-hidden="true" style="position: relative; width: 150px; height: 110px">
+<div class="up" style="left: 10px; background: #2E6A8E; --r: -12deg"></div>
+<div class="up" style="left: 46px; background: #C46A3C; --r: 10deg; animation-delay: .9s"></div>
+<div class="up" style="left: 82px; background: #3F7F6A; --r: -6deg; animation-delay: 1.8s"></div>
+<div class="up" style="left: 116px; background: #E2C08D; --r: 14deg; animation-delay: 2.7s"></div>
+<div style="position: absolute; top: 0; left: 50%; margin-left: -24px; width: 48px; height: 30px; border-radius: 15px; background: #221C10; color: #F5A524; font: 600 12px 'Space Grotesk', sans-serif; display: flex; align-items: center; justify-content: center">AI</div>
+</div>
+</div>
+<div style="height: 10px; background: #24262B; border-radius: 999px; margin-top: 24px; overflow: hidden"><div style="width: 31%; height: 100%; background: #F5A524"></div></div>
+<div style="display: flex; justify-content: space-between; font-size: 14px; color: #B4B4AE; margin-top: 12px; flex-wrap: wrap; gap: 8px"><span>About 2 h 40 min left at this speed · 8 photos per request</span><span>Saved after every answer</span></div>
+
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 26px">
+<div style="background: #111214; border-radius: 14px; padding: 14px"><div style="font-size: 13px; color: #8A8A85">Done</div><div style="font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 600; margin-top: 4px; color: #86EFAC">5,120</div></div>
+<div style="background: #111214; border-radius: 14px; padding: 14px"><div style="font-size: 13px; color: #8A8A85">Waiting</div><div style="font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 600; margin-top: 4px">11,148</div></div>
+<div style="background: #111214; border-radius: 14px; padding: 14px"><div style="font-size: 13px; color: #8A8A85">Failed, will retry</div><div style="font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 600; margin-top: 4px; color: #F8D58B">16</div></div>
+</div>
+
+<div style="display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap">
+<button type="button" style="height: 48px; padding: 0 22px; border-radius: 12px; border: 0; background: #F5A524; color: #16120A; font: 600 15px Inter, sans-serif">Stop sending</button>
+<button type="button" style="height: 48px; padding: 0 22px; border-radius: 12px; border: 1px solid #2A2C31; background: #1D1F23; color: #EDEDEA; font: 500 15px Inter, sans-serif">Switch to Laptop + Gemini</button>
+<a href="Dashboard.dc.html" style="display: inline-flex; align-items: center; height: 48px; padding: 0 18px; color: #B4B4AE; font-size: 15px; text-decoration: none">Keep using the app while it runs</a>
+</div>
+<p style="font-size: 14px; line-height: 1.5; color: #8A8A85; margin: 18px 0 0">Your folders already work with laptop results. Gemini answers replace them photo by photo as they arrive.</p>
+</div>
+
+<div style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="background: #16171A; border: 1px solid #5C4A1E; border-radius: 22px; padding: 22px">
+<div style="display: flex; align-items: center; gap: 10px; color: #F8D58B; font-weight: 600"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>When Google's limit is hit</div>
+<p style="font-size: 15px; line-height: 1.5; color: #D6D6D1; margin: 10px 0 0">"Paused: your free Gemini limit is used up for now. 5,120 photos are done and saved. TripSort will try again at 07:15."</p>
+<div style="display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap">
+<button type="button" style="height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #2A2C31; background: transparent; color: #EDEDEA; font: 500 14px Inter, sans-serif">Try now</button>
+<button type="button" style="height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #2A2C31; background: transparent; color: #EDEDEA; font: 500 14px Inter, sans-serif">Finish the rest on laptop</button>
+</div>
+</div>
+<div style="background: #16171A; border: 1px solid #24262B; border-radius: 22px; padding: 22px">
+<div style="font-weight: 600">When you stop or close the tab</div>
+<p style="font-size: 15px; line-height: 1.5; color: #D6D6D1; margin: 10px 0 0">Next visit shows: "Gemini analysis stopped at 5,120 of 16,284. Resume?" Nothing is sent twice.</p>
+<button type="button" style="height: 44px; margin-top: 14px; padding: 0 16px; border-radius: 12px; border: 0; background: #F5A524; color: #16120A; font: 600 14px Inter, sans-serif">Resume Gemini analysis</button>
+</div>
+<div style="background: #16171A; border: 1px solid #24262B; border-radius: 22px; padding: 22px">
+<div style="font-weight: 600">Before it starts</div>
+<p style="font-size: 15px; line-height: 1.5; color: #D6D6D1; margin: 10px 0 0">"About 16,284 small thumbnails will be sent to Google Gemini. On a free key this can take several hours and may pause at your daily limit."</p>
+<p style="font-size: 13px; color: #8A8A85; margin: 10px 0 0">Buttons: Send all · Only unsure photos (Laptop + Gemini) · Cancel</p>
+</div>
+</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

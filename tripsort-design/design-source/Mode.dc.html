@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Choose how to analyse</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F11}
+a{color:#F5A524}a:hover{color:#FFC35C}
+</style>
+</helmet>
+<div style="min-height: 1000px; background: #0E0F11; color: #EDEDEA; font-family: Inter, system-ui, sans-serif">
+<div style="max-width: 1240px; margin: 0 auto; padding: 28px 32px 56px; box-sizing: border-box">
+
+<div style="display: flex; align-items: center; gap: 10px">
+<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="7" width="18" height="16" rx="3" fill="none" stroke="#F5A524" stroke-width="2"></rect><rect x="7" y="3" width="18" height="16" rx="3" fill="#F5A524"></rect></svg>
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px">TripSort</span>
+<span style="color: #8A8A85; font-size: 15px; margin-left: 8px">/ Goa Trip 2026 · 16,284 photos</span>
+</div>
+
+<h1 style="font-family: 'Space Grotesk', sans-serif; font-size: 44px; letter-spacing: -0.02em; margin: 40px 0 0">How should TripSort look at your photos?</h1>
+<p style="font-size: 17px; color: #B4B4AE; margin: 8px 0 0">Every option gives you all 8 sorts. They differ in where the AI runs. You can switch later.</p>
+
+<div role="radiogroup" aria-label="Analysis mode" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 32px">
+<sc-for list="{{modes}}" as="m" hint-placeholder-count="3">
+<button type="button" role="radio" aria-checked="{{m.checked}}" onClick="{{m.pick}}" style="{{m.cardStyle}}">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px">
+<span style="{{m.iconStyle}}">{{m.icon}}</span>
+<span style="{{m.badgeStyle}}">{{m.badge}}</span>
+</div>
+<div style="font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 600; margin-top: 16px">{{m.title}}</div>
+<div style="font-size: 15px; color: #B4B4AE; line-height: 1.5; margin-top: 6px">{{m.desc}}</div>
+<div style="height: 1px; background: #24262B; margin: 18px 0 14px"></div>
+<sc-for list="{{m.lines}}" as="l" hint-placeholder-count="5">
+<div style="display: flex; gap: 10px; font-size: 14px; line-height: 1.45; padding: 4px 0; color: #D6D6D1">
+<span style="{{l.markStyle}}">{{l.mark}}</span><span>{{l.text}}</span>
+</div>
+</sc-for>
+<div style="font-size: 13px; color: #8A8A85; margin-top: 14px">{{m.foot}}</div>
+</button>
+</sc-for>
+</div>
+
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 28px; flex-wrap: wrap">
+<span style="font-size: 14px; color: #8A8A85">Days, duplicates, blur and faces always run on your laptop. Face groups are never sent to any API.</span>
+<a href="{{next.href}}" style="display: inline-flex; align-items: center; height: 56px; padding: 0 28px; border-radius: 14px; background: #F5A524; color: #16120A; font-weight: 600; font-size: 17px; text-decoration: none">{{next.label}}</a>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { mode: 'gpu' }; }
+  renderVals() {
+    const yes = 'color:#86EFAC;font-weight:700;width:16px;flex:none';
+    const plus = 'color:#F5A524;font-weight:700;width:16px;flex:none';
+    const all = ['By Day', 'By Scene', 'By Person', 'Duplicates', 'Blurry', 'Best 20', 'By Place (from GPS)', 'Search in words'].join(' · ');
+    const data = [
+      { id: 'gpu', icon: 'GPU', badge: 'Recommended', title: 'On this laptop', desc: 'Free and private. Your graphics card runs the AI through WebGPU.',
+        lines: [[yes, '✓', all], [yes, '✓', 'Photos never leave your laptop'], [yes, '✓', 'No key, no limits, works offline after first load'], [plus, '+', 'Connect a Gemini key any time for trip stories']],
+        foot: 'About 15–25 min for 16,000 photos on a normal laptop.' },
+      { id: 'hybrid', icon: 'GPU + AI', badge: 'Best results', title: 'Laptop + Gemini', desc: 'The laptop sorts everything. Gemini only looks at a few hundred small thumbnails where it adds the most.',
+        lines: [[yes, '✓', 'Everything in On this laptop'], [plus, '+', 'Trip story and captions for Best 20'], [plus, '+', 'Place names for photos with no GPS'], [plus, '+', 'Second opinion on unsure scenes'], [plus, '+', 'Search suggestions written from your trip']],
+        foot: 'Needs your Gemini API key. Sends small thumbnails only.' },
+      { id: 'api', icon: 'API', badge: 'Uses most quota', title: 'Gemini for every photo', desc: 'A small thumbnail of every photo goes to Gemini for labels and captions.',
+        lines: [[yes, '✓', 'Everything in Laptop + Gemini'], [plus, '+', 'A written caption for every photo'], [plus, '+', 'Search matches captions too'], [plus, '+', 'Custom folders from your own words']],
+        foot: 'Slowest for big folders: limited by your API quota and internet.' }
+    ];
+    const sel = this.state.mode;
+    const modes = data.map((d) => {
+      const on = d.id === sel;
+      return {
+        ...d,
+        checked: on ? 'true' : 'false',
+        pick: () => this.setState({ mode: d.id }),
+        lines: d.lines.map(([s, m, t]) => ({ markStyle: s, mark: m, text: t })),
+        cardStyle: 'text-align:left;cursor:pointer;font-family:Inter,sans-serif;color:#EDEDEA;border-radius:22px;padding:24px;' + (on ? 'background:#1E1A12;border:2px solid #F5A524' : 'background:#16171A;border:2px solid #24262B'),
+        iconStyle: 'font:600 13px Space Grotesk,sans-serif;padding:6px 10px;border-radius:8px;' + (on ? 'background:#F5A524;color:#16120A' : 'background:#24262B;color:#B4B4AE'),
+        badgeStyle: 'font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;' + (d.id === 'gpu' ? 'background:#16231A;color:#86EFAC' : d.id === 'hybrid' ? 'background:#221C10;color:#F8D58B' : 'background:#24262B;color:#B4B4AE')
+      };
+    });
+    const next = sel === 'gpu' ? { href: 'Scan.dc.html', label: 'Start scanning' } : { href: 'ApiKey.dc.html', label: 'Next: connect Gemini' };
+    return { modes, next };
+  }
+}
+</script>
+</body>
+</html>

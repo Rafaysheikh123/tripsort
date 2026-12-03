@@ -247,6 +247,8 @@ export async function scanFolder(
       total: totalPhotos,
       progressText: eta.recordBatch(batch.length, batchMs, done),
       counts: { ...counts },
+      // A few paths from this batch, so the Scanning screen can show the real thumbnails.
+      recent: batchThumbs.slice(0, 8).map(([path]) => path),
     })
 
     if (shouldPause?.()) {

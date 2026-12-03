@@ -24,9 +24,9 @@ function toTimestamp(value) {
   return null
 }
 
-// A date in the file name, e.g. IMG-20261113-WA0001.jpg (WhatsApp), 20261114_212729.jpg,
-// PXL_20261114_212729123.jpg or "Screenshot 2026-11-14 at 21.27.29.png". The date must not sit
-// inside a longer number, so names like motion_photo_3828618448973885743.jpg are ignored.
+// A date in the file name, e.g. IMG-20261113-WA0001.jpg (WhatsApp), 20260105_101500.jpg,
+// PXL_20260105_101500123.jpg or "Screenshot 2026-11-14 at 21.27.29.png". The date must not sit
+// inside a longer number, so names like motion_photo_1234567890123456789.jpg are ignored.
 const NAME_DATE =
   /(?<!\d)(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})(?!\d)(?:[-_ T]?(?:at )?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2}))?/
 

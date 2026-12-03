@@ -28,6 +28,19 @@ async function acquireWakeLock() {
   }
 }
 
+// Faces run on the laptop's own result: a Gemini scene or a Gemini "keep" on a blurry photo
+// must not make a finished scan look unfinished.
+function isFaceCandidate(photo) {
+  // A photo Gemini kept was blurry on the laptop, and blurry photos skip face detection.
+  if (photo.blurSource === 'gemini') return false
+  const laptop = {
+    ...photo,
+    scene: photo.sceneSource === 'gemini' ? photo.clipScene : photo.scene,
+    blurOverride: photo.blurSource === 'gemini' ? null : photo.blurOverride,
+  }
+  return placement(laptop) === 'normal' && !EXCLUDED_FACE_SCENES.has(laptop.scene)
+}
+
 export async function loadSavedState() {
   let [
     allPhotos,
@@ -95,7 +108,7 @@ export async function loadSavedState() {
   const needsScenes = scanned.some((p) => !embSet.has(p.path) || p.scene == null)
   const needsQuality = scanned.some((p) => p.sharpness == null)
   const faceCandidates = scanned.filter(
-    (p) => placement(p) === 'normal' && !EXCLUDED_FACE_SCENES.has(p.scene),
+    isFaceCandidate,
   )
   const needsFaces = faceCandidates.some((p) => p.faceIds == null)
 
@@ -279,9 +292,7 @@ export async function runPipeline(
       getAllPeople(),
       getMeta('faceMetric'),
     ])
-    const eligible = latestScanned.filter(
-      (p) => placement(p) === 'normal' && !EXCLUDED_FACE_SCENES.has(p.scene),
-    )
+    const eligible = latestScanned.filter(isFaceCandidate)
     const needsFaces =
       eligible.some((p) => p.faceIds == null) ||
       (faceMeta.length > 0 && faceMetric !== FACE_METRIC)
@@ -297,7 +308,9 @@ export async function runPipeline(
         if (!faceResult || signal?.aborted) return { aborted: true }
         if (faceResult.paused) return { paused: true, phase: 4 }
         await setMeta('phaseDone', 4)
-        onFaceReady?.({ ...faceResult, scannedPhotos: latestScanned })
+        // Re-read the photos: the face pass saved faceIds, and the app must not keep (and later save) older copies.
+        const withFaces = (await getAllPhotos()).filter((p) => p.status === 'scanned')
+        onFaceReady?.({ ...faceResult, scannedPhotos: withFaces })
       } catch (err) {
         if (signal?.aborted) return { aborted: true }
         console.error('Faces pass failed:', err)

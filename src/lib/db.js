@@ -2,8 +2,8 @@
 import { openDB } from 'idb'
 
 const DB_NAME = 'tripsort'
-const DB_VERSION = 1
-const ALL_STORES = ['photos', 'thumbs', 'embeddings', 'faces', 'people', 'meta']
+const DB_VERSION = 2
+const ALL_STORES = ['photos', 'thumbs', 'embeddings', 'faces', 'people', 'meta', 'ai']
 
 let dbPromise = null
 
@@ -30,6 +30,10 @@ function getDB() {
         if (!db.objectStoreNames.contains('meta')) {
           db.createObjectStore('meta')
         }
+        // Gemini answers, key = "task|path" (version 2), so nothing is ever sent twice.
+        if (!db.objectStoreNames.contains('ai')) {
+          db.createObjectStore('ai')
+        }
       },
     })
   }
@@ -42,6 +46,21 @@ export async function putPhotos(photos) {
   const tx = db.transaction('photos', 'readwrite')
   for (const photo of photos) {
     tx.store.put(photo)
+  }
+  await tx.done
+}
+
+// Writes only the named fields onto each saved photo, so a newer value saved by another pass
+// (for example faceIds from the face pass) is never overwritten by an older copy in memory.
+export async function patchPhotos(photos, fields) {
+  if (!photos.length) return
+  const db = await getDB()
+  const tx = db.transaction('photos', 'readwrite')
+  for (const photo of photos) {
+    const saved = await tx.store.get(photo.path)
+    if (!saved) continue
+    for (const field of fields) saved[field] = photo[field]
+    await tx.store.put(saved)
   }
   await tx.done
 }
@@ -135,11 +154,16 @@ export async function clearAll() {
   const db = await getDB()
   // Place names belong to map coordinates, not to a folder, so they survive a fresh start.
   const placeNames = await db.get('meta', 'placeNames')
+  // The chosen AI mode and Gemini tasks belong to this scan's settings, set before the scan clears.
+  const mode = await db.get('meta', 'mode')
+  const geminiTasks = await db.get('meta', 'geminiTasks')
   const tx = db.transaction(ALL_STORES, 'readwrite')
   for (const storeName of ALL_STORES) {
     tx.objectStore(storeName).clear()
   }
   if (placeNames) tx.objectStore('meta').put(placeNames, 'placeNames')
+  if (mode) tx.objectStore('meta').put(mode, 'mode')
+  if (geminiTasks) tx.objectStore('meta').put(geminiTasks, 'geminiTasks')
   await tx.done
 }
 
@@ -257,4 +281,30 @@ export async function deletePhotoData(paths, { includePhotoAndThumb = true } = {
   }
   await tx.done
   return deletedFaces
+}
+
+// ---------- Gemini answers ("ai" store) ----------
+export function aiKey(task, path) {
+  return `${task}|${path}`
+}
+
+// Every saved answer for one task, as a Map path -> answer.
+export async function getAiAnswers(task) {
+  const db = await getDB()
+  const range = IDBKeyRange.bound(`${task}|`, `${task}|\uffff`)
+  const [keys, values] = await Promise.all([db.getAllKeys('ai', range), db.getAll('ai', range)])
+  return new Map(keys.map((key, i) => [key.slice(task.length + 1), values[i]]))
+}
+
+export async function putAiAnswers(task, entries) {
+  if (!entries.length) return
+  const db = await getDB()
+  const tx = db.transaction('ai', 'readwrite')
+  for (const [path, answer] of entries) tx.store.put({ ...answer, at: Date.now() }, aiKey(task, path))
+  await tx.done
+}
+
+export async function clearAiAnswers(task) {
+  const db = await getDB()
+  await db.delete('ai', IDBKeyRange.bound(`${task}|`, `${task}|\uffff`))
 }

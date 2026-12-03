@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Search and places</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F11}
+a{color:#F5A524}a:hover{color:#FFC35C}
+@keyframes rise{0%{transform:translateY(18px) scale(.94);opacity:0}100%{transform:none;opacity:1}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="min-height: 1000px; background: #0E0F11; color: #EDEDEA; font-family: Inter, system-ui, sans-serif">
+<div style="max-width: 1240px; margin: 0 auto; padding: 28px 32px 56px; box-sizing: border-box">
+
+<div style="display: flex; align-items: center; gap: 10px">
+<svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="7" width="18" height="16" rx="3" fill="none" stroke="#F5A524" stroke-width="2"></rect><rect x="7" y="3" width="18" height="16" rx="3" fill="#F5A524"></rect></svg>
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px">TripSort</span>
+<span style="color: #8A8A85; font-size: 15px; margin-left: 8px">/ Search and places</span>
+</div>
+
+<label style="display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 20px; margin-top: 32px; background: #16171A; border: 1px solid #F5A524; border-radius: 16px">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F5A524" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden">Search photos in words</span>
+<input type="text" value="sunset at the beach" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: #EDEDEA; font: 500 19px Inter, sans-serif">
+<span style="font-size: 13px; color: #8A8A85">CLIP on your laptop</span>
+</label>
+
+<div style="display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap">
+<span style="font-size: 13px; color: #8A8A85; margin-right: 4px">Ideas from your trip:</span>
+<button type="button" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid #2A2C31; background: #16171A; color: #EDEDEA; font: 14px Inter, sans-serif">prawn curry on the table</button>
+<button type="button" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid #2A2C31; background: #16171A; color: #EDEDEA; font: 14px Inter, sans-serif">group photo at night</button>
+<button type="button" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid #2A2C31; background: #16171A; color: #EDEDEA; font: 14px Inter, sans-serif">waterfall in the mist</button>
+<button type="button" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid #2A2C31; background: #16171A; color: #EDEDEA; font: 14px Inter, sans-serif">old church in Goa</button>
+<span style="font-size: 12px; color: #F8D58B; margin-left: 4px">written by Gemini from your photos</span>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; margin-top: 28px">
+<div style="flex: 999 1 560px; min-width: 0">
+<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px">
+<span style="font-size: 15px; color: #B4B4AE">60 best matches</span>
+<button type="button" style="height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid #2A2C31; background: #16171A; color: #EDEDEA; font: 500 14px Inter, sans-serif">Save as folder</button>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px">
+<sc-for list="{{tiles}}" as="t" hint-placeholder-count="12">
+<div style="{{t.style}}"><span style="position: absolute; top: 8px; right: 8px; font-size: 11px; font-weight: 600; color: #16120A; background: #F5A524; padding: 2px 7px; border-radius: 6px">{{t.score}}</span></div>
+</sc-for>
+</div>
+</div>
+
+<aside style="flex: 1 1 340px; min-width: 0; background: #16171A; border: 1px solid #24262B; border-radius: 24px; padding: 24px; align-self: flex-start">
+<div style="display: flex; justify-content: space-between; align-items: baseline">
+<h2 style="font-family: 'Space Grotesk', sans-serif; font-size: 24px; margin: 0">By place</h2>
+<span style="font-size: 13px; color: #8A8A85">7 places</span>
+</div>
+<sc-for list="{{places}}" as="p" hint-placeholder-count="5">
+<div style="display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid #24262B">
+<div style="{{p.thumb}}"></div>
+<div style="flex: 1; min-width: 0"><div style="font-weight: 600; font-size: 15px">{{p.name}}</div><div style="font-size: 13px; color: #8A8A85">{{p.count}}</div></div>
+<span style="{{p.tagStyle}}">{{p.tag}}</span>
+</div>
+</sc-for>
+<p style="font-size: 13px; line-height: 1.5; color: #8A8A85; margin: 14px 0 0">GPS places are looked up from map coordinates only. "Gemini guess" places come from the photo itself and need a key.</p>
+</aside>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const c = ['#D98A4E','#C46A3C','#E2B06D','#B5653A','#2F6E95','#D9A35B','#8E4B2F','#E8A15A','#3B83B0','#C9A877','#A75836','#F0B870'];
+    const tiles = c.map((col, i) => ({
+      score: (96 - i * 2) + '%',
+      style: 'position:relative;aspect-ratio:1/1;border-radius:12px;background:' + col + ';animation:rise .45s cubic-bezier(.2,.8,.2,1) both;animation-delay:' + (i * 35) + 'ms'
+    }));
+    const gps = 'font-size:12px;font-weight:600;padding:3px 8px;border-radius:999px;background:#16231A;color:#86EFAC';
+    const ai = 'font-size:12px;font-weight:600;padding:3px 8px;border-radius:999px;background:#221C10;color:#F8D58B';
+    const none = 'font-size:12px;font-weight:600;padding:3px 8px;border-radius:999px;background:#24262B;color:#B4B4AE';
+    const places = [
+      ['Calangute, Goa', '3,402 photos', 'GPS', gps, '#3B83B0'],
+      ['Fort Aguada', '1,876 photos', 'GPS', gps, '#8B5E4A'],
+      ['Dudhsagar Falls', '1,233 photos', 'GPS', gps, '#3F7F6A'],
+      ['Old Goa', '904 photos', 'Gemini guess', ai, '#6E6A5C'],
+      ['Unknown place', '612 photos', 'No GPS', none, '#2B2D33']
+    ].map(([name, count, tag, tagStyle, col]) => ({ name, count, tag, tagStyle, thumb: 'width:52px;height:52px;border-radius:10px;flex:none;background:' + col }));
+    return { tiles, places };
+  }
+}
+</script>
+</body>
+</html>
